@@ -179,7 +179,7 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T9 — `internal/llm`: `SpecGenerator` + Claude tool use + bucle de corrección con validación seca y cap. Linked: S3, S12(1,3), A6, A8. Route: gentle-ai-worker. Status: done (evidencia D17; commit 5e6c3ed).
 - T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: gentle-ai-worker. Status: done (evidencia D19; commit ad3269f).
 - T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: gentle-ai-worker. Status: done (evidencia D20; commit 52aa10a).
-- T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: gentle-ai-worker. Status: in_progress.
+- T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: gentle-ai-worker. Status: done (evidencia D21; commit 0406b5f).
 
 ## Log
 
@@ -387,6 +387,10 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D21 (2026-12-19) — T12 cerrado (gentle-ai-worker; verificado por el parent): `README.md` en español (arquitectura, requisitos, referencia CLI real, ejemplos, verificación, tests, reproducibilidad honesta, ADR index), `Makefile` (build/test/smoke/vet/fmt-check/demo), CI `.github/workflows/ci.yml` (Go 1.27.1; gofmt/vet/test/build, sin smoke KVM), `examples/web-deploy.yaml` (S4, ssh_keys vacío) y `examples/smoke.yaml` validados por CLI (`OK`), `scripts/demo.sh` offline, `cmd/vmforge/examples_test.go`. `go test ./...`: 11 paquetes OK; vet/fmt limpios; demo OK. Commit 0406b5f.
+
+D22 (2026-12-19) — v1 cerrada en código (T1–T12 done). Pendientes fuera de esta sesión (requieren decisión/credenciales del usuario): medida real de la eval con `ANTHROPIC_API_KEY` (suite de 30 prompts, ambos brazos; ~40 boots de VM), push/PR a GitHub, binario publicado, video demo. Smoke real PASS 39.4 s.
 
 D20 (2026-12-19) — T11 cerrado (gentle-ai-worker; smoke re-ejecutado por el parent: PASS 39.4s): `internal/pipeline/smoke_test.go` gated por `VMFORGE_SMOKE=1`; primer boot real del pipeline completo (render→seed ISO→cloud-init→WaitReady→verify→flatten→manifest→`RunVerify` offline). 3 bugs de integración corregidos: (1) Ubuntu renombra NIC a ens3 → Netplan `match` por MAC 52:54:00:12:34:56 + `set-name` (ADR-0021); (2) `udp/68` de DHCP se tolera sólo si la spec declara DHCP (ADR-0020); (3) probe default-deny por banner, no por connect, porque hostfwd acepta el TCP aunque el guest bloquee (ADR-0022). `go test ./...`: 11 paquetes OK; vet limpio. Commit 52aa10a.
 
