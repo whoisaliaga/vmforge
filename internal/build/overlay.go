@@ -3,6 +3,7 @@ package build
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -12,7 +13,13 @@ func CreateOverlay(basePath, overlayPath string) error {
 	if err != nil {
 		return fmt.Errorf("qemu-img not found in PATH: %w", err)
 	}
-	command := exec.Command(qemuImg, "create", "-f", "qcow2", "-b", basePath, "-F", "qcow2", overlayPath)
+	// qemu-img resolves a relative backing file against the overlay's directory,
+	// not the caller's working directory, so always pass an absolute path.
+	absBase, err := filepath.Abs(basePath)
+	if err != nil {
+		return fmt.Errorf("resolve base image path: %w", err)
+	}
+	command := exec.Command(qemuImg, "create", "-f", "qcow2", "-b", absBase, "-F", "qcow2", overlayPath)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		message := strings.TrimSpace(string(output))
