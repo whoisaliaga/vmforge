@@ -24,6 +24,7 @@ const (
 // ID, Expected, and Observed.
 type FeedbackItem struct {
 	Class    FailureClass `json:"class"`
+	Node     string       `json:"node,omitempty"`
 	Field    string       `json:"field,omitempty"`
 	Rule     string       `json:"rule,omitempty"`
 	Message  string       `json:"message,omitempty"`

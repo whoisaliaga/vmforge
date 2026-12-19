@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/judainho/vmforge/internal/catalog"
 	"github.com/judainho/vmforge/internal/spec"
 )
 
@@ -26,8 +27,9 @@ const (
 // Options configures an OpenAI-compatible generator. Empty fields use
 // LLM_API_KEY, LLM_BASE_URL, and VMFORGE_MODEL, with defaults for the URL and model.
 type Options struct {
-	Model  string
-	APIKey string
+	Model   string
+	APIKey  string
+	Catalog *catalog.Catalog
 }
 
 // Client generates VM specs and baseline scripts through chat completions.
@@ -35,6 +37,7 @@ type Client struct {
 	baseURL    string
 	apiKey     string
 	model      string
+	catalog    *catalog.Catalog
 	httpClient *http.Client
 
 	usageMu sync.Mutex
@@ -61,10 +64,19 @@ func NewClient(opts Options) (*Client, error) {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
+	cat := opts.Catalog
+	if cat == nil {
+		defaultCatalog, err := catalog.Default()
+		if err != nil {
+			return nil, fmt.Errorf("load default catalog: %w", err)
+		}
+		cat = defaultCatalog
+	}
 	return &Client{
 		baseURL:    baseURL,
 		apiKey:     apiKey,
 		model:      model,
+		catalog:    cat,
 		httpClient: &http.Client{},
 	}, nil
 }
@@ -152,6 +164,26 @@ type chatToolChoice struct {
 	Function struct {
 		Name string `json:"name"`
 	} `json:"function"`
+}
+
+// MarshalJSON supports both the forced-function object form and plain string
+// choices such as "required".
+func (c chatToolChoice) MarshalJSON() ([]byte, error) {
+	if c.Type != "function" {
+		return json.Marshal(c.Type)
+	}
+	type plain chatToolChoice
+	return json.Marshal(plain(c))
+}
+
+// UnmarshalJSON accepts either the object form or a plain string choice.
+func (c *chatToolChoice) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		return json.Unmarshal(trimmed, &c.Type)
+	}
+	type plain chatToolChoice
+	return json.Unmarshal(data, (*plain)(c))
 }
 
 type chatResponse struct {

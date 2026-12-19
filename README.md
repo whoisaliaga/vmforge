@@ -70,7 +70,26 @@ flowchart TD
     M --> O[imagen qcow2 + manifest.json]
 ```
 
-`internal/pipeline` coordina este recorrido. En el camino con prompt, los fallos vuelven al generador con `expected` y `observed`; hay validación seca antes de cada build y no se reconstruye una spec repetida. `build --from` sigue el camino offline, sin bucle de LLM.
+`internal/pipeline` coordina este recorrido. En el camino con prompt, los fallos vuelven al planificador con `expected` y `observed`; hay validación seca antes de cada build y no se reconstruye una spec repetida. `build --from` sigue el camino offline, sin bucle de LLM.
+
+### Un prompt → spec, topología o `unsupported`
+
+Un prompt se planifica con function calling y **tres herramientas** excluyentes:
+
+- `submit_vm_spec`: un servidor Ubuntu 24.04 ordinario descrito por paquetes, servicios, usuarios y firewall (formato v1 de VMSpec).
+- `submit_topology`: una topología multi-VM cuyos roles salen **solo** del catálogo curado; el esquema de la herramienta incluye un enum con los nombres de rol del catálogo y los parámetros se validan después contra la receta.
+- `report_unsupported`: cuando el catálogo y una spec de una VM no pueden satisfacer el pedido, el LLM responde con un motivo y los roles más cercanos. Es una respuesta honesta, no un fallo de build: no se reintenta, no se arranca ninguna VM y no se inventa un rol, una fuente ni un comando. La CLI la imprime como `unsupported: <motivo>` y `closest roles: ...` por stderr y sale con código 1.
+
+El mensaje de sistema contiene instrucciones fijas seguidas de `catalog.Summary()` como **prefijo estable** (el mismo texto byte a byte entre llamadas para el mismo catálogo), de modo que el proveedor pueda cachearlo; el prompt del usuario y el feedback de corrección van después, en mensajes posteriores. Si el modelo no devuelve una llamada a herramienta, se acepta como respaldo un JSON en `message.content`: un objeto con `nodes` se interpreta como topología y uno con `base`/`resources` como spec; cualquier otra cosa es un error, sin adivinar.
+
+El bucle de planificación hace **como máximo 3 intentos totales** (ADR-0018), tanto para specs como para topologías. Cada intento cuenta aunque no arranque ninguna VM:
+
+- Una spec pasa primero por validación seca (esquema, políticas y presupuesto); una topología pasa por `topology.Validate` + `Expand` + la compuerta de presupuesto del host (`policy.CheckTopology`). Los errores de rol desconocido, parámetros, enlaces o presupuesto vuelven al LLM como feedback estructurado **sin bootear**.
+- Si la validación seca pasa, se construye y verifica; los checks fallidos vuelven con `id`, `expected`, `observed` (y `node` en topologías).
+- Repetir un plan idéntico al último que falló corta el bucle sin reconstruir.
+- El manifest registra `prompt`, `model`, `retries = intentos - 1`, `usage` y `cost_usd` igual que en v1.
+
+El catálogo curado actual tiene **un solo rol (`node-exporter`)**. Por eso la mayoría de pedidos multi-nodo (bases de datos, clústeres, SDN, etc.) responderán correctamente `unsupported` con `node-exporter` como rol cercano hasta que se agreguen más roles T1.
 
 ### Mapa de paquetes
 
@@ -88,7 +107,7 @@ flowchart TD
 | `internal/catalog` | Catálogo curado de roles embebido (paquetes, acciones tipadas, puertos, checks). |
 | `internal/topology` | Parseo/validación de topologías, expansión de `count` con IPs/MACs deterministas, enlaces `provides`/`requires` y olas de arranque. |
 | `internal/network` | Conmutador L2 en userspace sobre loopback para las redes aisladas de topología. |
-| `internal/llm` | Interfaces `SpecGenerator`/`ScriptGenerator`, cliente HTTP OpenAI-compatible, function calling, uso y precios. |
+| `internal/llm` | Interfaces `SpecGenerator`/`ScriptGenerator`/`Planner`, cliente HTTP OpenAI-compatible, function calling (`submit_vm_spec`, `submit_topology`, `report_unsupported`), prefijo estable del catálogo, uso y precios. |
 | `internal/eval` | Suite de prompts, brazos vmforge/baseline y métricas comparativas. |
 
 ## Referencia de la CLI
@@ -96,16 +115,19 @@ flowchart TD
 Tras `go build ./cmd/vmforge`, los comandos se ejecutan como `./vmforge` desde la raíz del repositorio (o como `vmforge` si el binario está en `PATH`).
 
 ```bash
-# Prompt → spec → build → VM real → checks → imagen + manifest.
+# Prompt → spec, topología o unsupported → build real → checks → imagen/manifest o directorio de topología.
 ./vmforge build "Servidor Ubuntu con Nginx y usuario deploy"
 ./vmforge build --model deepseek-v4.1-flash-1214-economy "Servidor Ubuntu con Nginx"
+./vmforge build "Dos exporters de Prometheus en una red aislada"
 
 # Spec existente → build y verificación, sin LLM.
 ./vmforge build --from examples/smoke.yaml
 
-# Prompt → spec validada en JSON; no construye una imagen.
+# Prompt → plan único sin construir ni arrancar VMs. Imprime JSON por stdout:
+# VMSpec si es un servidor, o Topology si es multi-nodo; los errores de
+# validación seca y el uso de tokens van por stderr. Unsupported sale con 1.
 ./vmforge spec "Servidor Ubuntu con Nginx"
-./vmforge spec --model deepseek-v4.1-flash-1214-economy "Servidor Ubuntu con Nginx"
+./vmforge spec --model deepseek-v4.1-flash-1214-economy "Dos exporters en red aislada"
 
 # Esquema + validación semántica + políticas; imprime OK si pasa.
 ./vmforge validate examples/web-deploy.yaml
@@ -131,8 +153,8 @@ Flags disponibles:
 
 | Comando | Flags |
 | --- | --- |
-| `build` | `--from <archivo>` selecciona una spec existente; `--model <modelo>` selecciona el LLM para la forma con prompt. |
-| `spec` | `--model <modelo>`. |
+| `build` | `--from <archivo>` selecciona una spec o topología existente sin LLM; `--model <modelo>` selecciona el LLM para la forma con prompt (spec, topología o unsupported). |
+| `spec` | `--model <modelo>`; planifica una sola vez y no construye. La topología se imprime como JSON indentado (JSON también es YAML válido). |
 | `eval` | `--suite <directorio>` (obligatorio) y `--model <modelo>` para ambos brazos. |
 | `validate`, `verify`, `manifest` | Sin flags propios; detectan v1 (spec/imagen) o topología por el archivo o directorio. |
 
@@ -178,7 +200,7 @@ Las imágenes de topología son qcow2 **sin comprimir**, igual que v1. La compre
 
 ### Tokens y costo
 
-`spec` imprime su JSON por stdout y un resumen de tokens y USD por stderr. Los builds con prompt incluyen el mismo resumen, y `eval` muestra tokens de entrada, salida y caché, costo por brazo y total. El manifest registra `usage` (`tokens_in`, `tokens_out`, `cache_tokens`) y `cost_usd` cuando el modelo tiene precio conocido.
+`spec` imprime su JSON por stdout y un resumen de tokens y USD por stderr (también cuando el plan es `unsupported`). Los builds con prompt incluyen el mismo resumen, tanto si el plan es una spec como una topología; y `eval` muestra tokens de entrada, salida y caché, costo por brazo y total. El manifest registra `usage` (`tokens_in`, `tokens_out`, `cache_tokens`) y `cost_usd` cuando el modelo tiene precio conocido.
 
 Para `deepseek-v4.1-flash-1214-economy`, la tabla vigente en USD por millón de tokens es: entrada **0.12**, salida **0.48** y caché **0.002**. Los tokens cacheados incluidos en `prompt_tokens` se cobran solo a la tarifa de caché, no dos veces como entrada. Para un modelo sin precio configurado se muestran los tokens y se omite el costo en vez de estimarlo con datos inventados.
 
@@ -231,6 +253,9 @@ VMFORGE_SMOKE=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipe
 VMFORGE_SMOKE_NET=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run SmokeNet -v
 VMFORGE_SMOKE_TOPOLOGY=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run SmokeTopology -v
 
+# Smoke real del planificador sin LLM: rol desconocido (rechazo seco rápido, sin QEMU) → topología real y verify offline.
+VMFORGE_SMOKE_TOPOLOGY=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run SmokePlan -v
+
 # Atajos equivalentes y chequeos de portafolio.
 make test
 make smoke       # VMFORGE_CACHE_DIR se hereda si está definida.
@@ -250,7 +275,7 @@ La CI de [`.github/workflows/ci.yml`](.github/workflows/ci.yml) comprueba `gofmt
 
 v1 cubre servidores Linux y stacks de aplicación. v2 suma catálogo curado de roles, topologías multi-VM con redes aisladas en userspace, verificación por rol y entre nodos, y re-verificación offline desde las imágenes guardadas. Quedan fuera de esta entrega:
 
-- **v2 pendiente:** más roles curados (T1), generación de topologías desde el LLM y evaluación v2.
+- **v2 pendiente:** más roles curados (T1) —hoy solo existe `node-exporter`, por lo que la mayoría de pedidos multi-nodo responden `unsupported`— y la suite de evaluación v2 con la API real.
 - **v3:** laboratorios de seguridad aislados con debilidades didácticas de un catálogo cerrado.
 
 Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión ([ADR-0008](docs/decisions/0008-alcance-v1.md)).

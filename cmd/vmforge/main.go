@@ -25,15 +25,22 @@ import (
 var (
 	errValidation   = errors.New("spec validation failed")
 	errVerification = errors.New("verification failed")
+	errUnsupported  = errors.New("unsupported request")
 )
 
 type generatorFactory func(model string) (llm.SpecGenerator, error)
+type plannerFactory func(model string) (llm.Planner, error)
+type planExecutor func(context.Context, string, llm.Planner, *catalog.Catalog, pipeline.PlanOptions) (pipeline.PlanResult, error)
 type evaluationRunner func(context.Context, []eval.Prompt, ...eval.Arm) (eval.Report, error)
 
 func newRootCommand() *cobra.Command {
-	return newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
+	newGenerator := func(model string) (llm.SpecGenerator, error) {
 		return llm.NewClient(llm.Options{Model: model})
-	})
+	}
+	newPlanner := func(model string) (llm.Planner, error) {
+		return llm.NewClient(llm.Options{Model: model})
+	}
+	return newRootCommandWithFactories(newGenerator, newPlanner, eval.RunSuite, pipeline.RunPlan)
 }
 
 func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
@@ -41,6 +48,80 @@ func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
 }
 
 func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evaluationRunner) *cobra.Command {
+	newPlanner := func(model string) (llm.Planner, error) {
+		generator, err := newGenerator(model)
+		if err != nil {
+			return nil, err
+		}
+		return plannerFromGenerator(generator), nil
+	}
+	return newRootCommandWithFactories(newGenerator, newPlanner, runSuite, pipeline.RunPlan)
+}
+
+func newRootCommandWithPlanner(newPlanner plannerFactory) *cobra.Command {
+	return newRootCommandWithPlannerAndExecutor(newPlanner, pipeline.RunPlan)
+}
+
+func newRootCommandWithPlannerAndExecutor(newPlanner plannerFactory, runPlan planExecutor) *cobra.Command {
+	newGenerator := func(model string) (llm.SpecGenerator, error) {
+		planner, err := newPlanner(model)
+		if err != nil {
+			return nil, err
+		}
+		return plannerGenerator{Planner: planner}, nil
+	}
+	return newRootCommandWithFactories(newGenerator, newPlanner, eval.RunSuite, runPlan)
+}
+
+type generatorPlanner struct {
+	llm.SpecGenerator
+}
+
+func (p generatorPlanner) Plan(ctx context.Context, prompt string, feedback []llm.FeedbackItem) (llm.Plan, error) {
+	generated, err := p.Generate(ctx, prompt, feedback)
+	if err != nil {
+		return llm.Plan{}, err
+	}
+	return llm.Plan{Kind: llm.PlanSpec, Spec: generated}, nil
+}
+
+func (p generatorPlanner) Model() string {
+	if identified, ok := p.SpecGenerator.(llm.ModelIdentifier); ok {
+		return identified.Model()
+	}
+	return ""
+}
+
+func (p generatorPlanner) Usage() llm.TokenUsage {
+	if reporter, ok := p.SpecGenerator.(llm.UsageReporter); ok {
+		return reporter.Usage()
+	}
+	return llm.TokenUsage{}
+}
+
+func plannerFromGenerator(generator llm.SpecGenerator) llm.Planner {
+	if planner, ok := generator.(llm.Planner); ok {
+		return planner
+	}
+	return generatorPlanner{SpecGenerator: generator}
+}
+
+type plannerGenerator struct {
+	llm.Planner
+}
+
+func (g plannerGenerator) Generate(ctx context.Context, prompt string, feedback []llm.FeedbackItem) (spec.VMSpec, error) {
+	plan, err := g.Plan(ctx, prompt, feedback)
+	if err != nil {
+		return spec.VMSpec{}, err
+	}
+	if plan.Kind != llm.PlanSpec {
+		return spec.VMSpec{}, fmt.Errorf("planner returned %s instead of a VM spec", plan.Kind)
+	}
+	return plan.Spec, nil
+}
+
+func newRootCommandWithFactories(newGenerator generatorFactory, newPlanner plannerFactory, runSuite evaluationRunner, runPlan planExecutor) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "vmforge",
 		Short:         "Build and verify declarative VM images",
@@ -70,7 +151,8 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 
 	build := &cobra.Command{
 		Use:   "build [description] | build --from <spec-or-topology.yaml>",
-		Short: "Generate, build, and verify a VM image or topology",
+		Short: "Plan, build, and verify a VM image or topology",
+		Long:  "With a description, vmforge asks the LLM to plan a single VM spec, a multi-node topology using only curated catalog roles, or an honest unsupported result. At most 3 total attempts are made; dry-validation, unknown-role, and host-budget failures return structured feedback to the LLM without booting a VM, and a repeated failed plan is not rebuilt. Use --from to build an existing spec or topology without the LLM.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			from, _ := cmd.Flags().GetString("from")
 			if from != "" {
@@ -115,70 +197,95 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 				return nil
 			}
 			model, _ := cmd.Flags().GetString("model")
-			generator, generatorErr := newGenerator(model)
-			if generatorErr != nil {
-				return generatorErr
+			planner, plannerErr := newPlanner(model)
+			if plannerErr != nil {
+				return plannerErr
 			}
-			result, err := pipeline.RunPrompt(cmd.Context(), args[0], generator, pipeline.Options{})
+			cat, catErr := catalog.Default()
+			if catErr != nil {
+				return fmt.Errorf("load default catalog: %w", catErr)
+			}
+			usageBefore, _ := plannerUsage(planner)
+			planResult, err := runPlan(cmd.Context(), args[0], planner, cat, pipeline.PlanOptions{})
 			if err != nil {
 				return err
 			}
-			printBuildSummary(cmd.OutOrStdout(), result)
-			if !result.Verified {
-				return errVerification
+			switch planResult.Kind {
+			case llm.PlanSpec:
+				if planResult.Build == nil {
+					return fmt.Errorf("planner returned a spec plan without a build result")
+				}
+				printBuildSummary(cmd.OutOrStdout(), *planResult.Build)
+				if !planResult.Build.Verified {
+					return errVerification
+				}
+				return nil
+			case llm.PlanTopology:
+				if planResult.Topology == nil {
+					return fmt.Errorf("planner returned a topology plan without a topology result")
+				}
+				printTopologyBuildSummary(cmd.OutOrStdout(), *planResult.Topology)
+				fmt.Fprint(cmd.OutOrStdout(), formatUsageLine(planResult.Topology.Manifest.Usage, planResult.Topology.Manifest.CostUSD))
+				if !planResult.Topology.Verified {
+					return errVerification
+				}
+				return nil
+			case llm.PlanUnsupported:
+				printUnsupported(cmd.ErrOrStderr(), planResult.Unsupported)
+				printPlannerUsage(cmd.ErrOrStderr(), planner, usageBefore, model)
+				return errUnsupported
+			default:
+				return fmt.Errorf("planner returned unknown plan kind %q", planResult.Kind)
 			}
-			return nil
 		},
 	}
 	build.Flags().String("from", "", "build from an existing spec file")
-	build.Flags().String("model", "", "LLM model for prompt-based generation (or VMFORGE_MODEL)")
+	build.Flags().String("model", "", "LLM model for prompt-based planning (or VMFORGE_MODEL)")
 
 	generateSpec := &cobra.Command{
 		Use:   "spec <description>",
-		Short: "Generate and print a VM spec",
+		Short: "Plan and print a VM spec or topology",
+		Long:  "Plans once with the LLM and prints the result as indented JSON without building or booting a VM. A single-VM plan prints a VMSpec, a multi-node plan prints a Topology in JSON, and an unsupported answer prints its reason and closest catalog roles on stderr with exit 1. Dry-validation failures print structured errors on stderr and exit 1; the usage line goes to stderr so stdout stays pure JSON.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			model, _ := cmd.Flags().GetString("model")
-			generator, err := newGenerator(model)
+			planner, err := newPlanner(model)
 			if err != nil {
 				return err
 			}
-			usageReporter, reportsUsage := generator.(llm.UsageReporter)
-			var usageBefore llm.TokenUsage
-			if reportsUsage {
-				usageBefore = usageReporter.Usage()
-			}
-			input, err := generator.Generate(cmd.Context(), args[0], nil)
+			usageBefore, _ := plannerUsage(planner)
+			plan, err := planner.Plan(cmd.Context(), args[0], nil)
 			if err != nil {
-				return fmt.Errorf("generate spec: %w", err)
+				return fmt.Errorf("plan deployment: %w", err)
 			}
-			if reportsUsage {
-				usageAfter := usageReporter.Usage()
-				usage := llm.TokenUsage{
-					TokensIn:    usageAfter.TokensIn - usageBefore.TokensIn,
-					TokensOut:   usageAfter.TokensOut - usageBefore.TokensOut,
-					CacheTokens: usageAfter.CacheTokens - usageBefore.CacheTokens,
+			printPlannerUsage(cmd.ErrOrStderr(), planner, usageBefore, model)
+			switch plan.Kind {
+			case llm.PlanSpec:
+				if failures := pipeline.DryValidate(plan.Spec); len(failures) > 0 {
+					printDryValidationFeedback(cmd.ErrOrStderr(), failures)
+					return errValidation
 				}
-				resolvedModel := model
-				if identified, ok := generator.(llm.ModelIdentifier); ok {
-					resolvedModel = identified.Model()
+				return encodeIndentedJSON(cmd.OutOrStdout(), plan.Spec)
+			case llm.PlanTopology:
+				cat, catErr := catalog.Default()
+				if catErr != nil {
+					return fmt.Errorf("load default catalog: %w", catErr)
 				}
-				var cost *float64
-				if value, ok := llm.CostUSD(usage, resolvedModel); ok {
-					cost = &value
+				host, hostErr := policy.ReadHost(".")
+				if hostErr != nil {
+					return fmt.Errorf("read host resources: %w", hostErr)
 				}
-				fmt.Fprint(cmd.ErrOrStderr(), formatUsageLine(usage, cost))
+				if failures := pipeline.DryValidateTopology(plan.Topology, cat, host, policy.DefaultTopologyLimits()); len(failures) > 0 {
+					printDryValidationFeedback(cmd.ErrOrStderr(), failures)
+					return errValidation
+				}
+				return encodeIndentedJSON(cmd.OutOrStdout(), plan.Topology)
+			case llm.PlanUnsupported:
+				printUnsupported(cmd.ErrOrStderr(), plan.Unsupported)
+				return errUnsupported
+			default:
+				return fmt.Errorf("planner returned unknown plan kind %q", plan.Kind)
 			}
-			if failures := pipeline.DryValidate(input); len(failures) > 0 {
-				printDryValidationFeedback(cmd.ErrOrStderr(), failures)
-				return errValidation
-			}
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			encoder.SetIndent("", "  ")
-			if err := encoder.Encode(input); err != nil {
-				return fmt.Errorf("print spec: %w", err)
-			}
-			return nil
 		},
 	}
 	generateSpec.Flags().String("model", "", "LLM model (or VMFORGE_MODEL)")
@@ -427,6 +534,54 @@ func printBuildSummary(output io.Writer, result pipeline.Result) {
 	printCheckSummary(output, result.Checks)
 }
 
+func encodeIndentedJSON(output io.Writer, value any) error {
+	encoder := json.NewEncoder(output)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(value); err != nil {
+		return fmt.Errorf("print plan: %w", err)
+	}
+	return nil
+}
+
+func plannerUsage(planner llm.Planner) (llm.TokenUsage, bool) {
+	reporter, ok := planner.(llm.UsageReporter)
+	if !ok {
+		return llm.TokenUsage{}, false
+	}
+	return reporter.Usage(), true
+}
+
+func printPlannerUsage(output io.Writer, planner llm.Planner, usageBefore llm.TokenUsage, fallbackModel string) {
+	usageAfter, ok := plannerUsage(planner)
+	if !ok {
+		return
+	}
+	usage := llm.TokenUsage{
+		TokensIn:    usageAfter.TokensIn - usageBefore.TokensIn,
+		TokensOut:   usageAfter.TokensOut - usageBefore.TokensOut,
+		CacheTokens: usageAfter.CacheTokens - usageBefore.CacheTokens,
+	}
+	resolvedModel := fallbackModel
+	if identified, ok := planner.(llm.ModelIdentifier); ok && identified.Model() != "" {
+		resolvedModel = identified.Model()
+	}
+	var cost *float64
+	if value, ok := llm.CostUSD(usage, resolvedModel); ok {
+		cost = &value
+	}
+	fmt.Fprint(output, formatUsageLine(usage, cost))
+}
+
+func printUnsupported(output io.Writer, unsupported *llm.Unsupported) {
+	if unsupported == nil {
+		fmt.Fprintln(output, "unsupported: request cannot be satisfied with the current catalog")
+		fmt.Fprintln(output, "closest roles: none")
+		return
+	}
+	fmt.Fprintf(output, "unsupported: %s\n", unsupported.Reason)
+	fmt.Fprintf(output, "closest roles: %s\n", joinOrNone(unsupported.Closest))
+}
+
 func formatUsageLine(usage llm.TokenUsage, cost *float64) string {
 	line := fmt.Sprintf("tokens: %d in, %d out, %d cache", usage.TokensIn, usage.TokensOut, usage.CacheTokens)
 	if cost != nil {
@@ -476,7 +631,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	root.SetErr(stderr)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
-		if !errors.Is(err, errValidation) && !errors.Is(err, errVerification) {
+		if !errors.Is(err, errValidation) && !errors.Is(err, errVerification) && !errors.Is(err, errUnsupported) {
 			fmt.Fprintln(stderr, err)
 		}
 		return 1

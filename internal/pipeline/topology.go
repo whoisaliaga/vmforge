@@ -40,6 +40,7 @@ type TopologyOptions struct {
 	Model       string
 	Usage       llm.TokenUsage
 	CostUSD     *float64
+	Retries     int
 	// CompressImages stores flattened node images as zstd-compressed qcow2. It is
 	// off by default so topology images match the v1 format; enable it only when
 	// the output directory is small (for example a RAM-backed tmpfs).
@@ -624,7 +625,7 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		Network:         manifest.NetworkSummary{Backend: manifest.NetworkBackendL2Repeater},
 		Nodes:           nodeManifests,
 		CrossNodeChecks: crossNodeChecks,
-		Retries:         0,
+		Retries:         opts.Retries,
 		Verified:        verified,
 		Timings: manifest.Timings{
 			Total:  time.Since(totalStart),
