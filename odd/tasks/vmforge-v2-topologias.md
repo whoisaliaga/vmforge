@@ -27,9 +27,9 @@ A8 — [Assumption] Plataformas pesadas (OpenStack completo) quedan fuera del al
 
 ## Tasks
 
-- V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: pending.
+- V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: in_progress.
 - V2 — Spike de instalación por acciones tipadas en 1 VM (`fetch_archive` con sha256 + `write_template` + `systemd_enable`) y medir tiempos. Linked: S2, A2. Route: inline. Status: pending.
-- V3 — Confirmar con el usuario ADR-0025 y ADR-0027 (modo B) y pasar ADRs 0025–0031 a «aceptada». Linked: S1, S2, A1, A3. Route: parent. Status: pending (espera decisión del usuario).
+- V3 — Confirmar con el usuario ADR-0025 y ADR-0027. Linked: S1, S2, A1, A3. Route: parent. Status: done (evidencia D4; ADR-0025 y ADR-0027 aceptadas; 0026/0029/0030/0031 se aceptan al implementarse, 0028 tras V1).
 - V4 — `docs/verification.md` v2: checks por rol y cross-node, manifest por topología. Linked: S3, A6. Route: inline. Status: pending.
 - V5 — `internal/catalog` (cargador/validador de roles, tiers, params tipados) y `internal/topology` (tipos, expansión `count`, validación, presupuesto de recursos). Linked: S1, A1, A5. Route: worker. Status: pending.
 - V6 — Acciones tipadas + renderer v2 (compila acciones a plantillas fijas, runcmd en forma de lista) con tests de no-fuga de texto libre. Linked: S5, A2, A3. Route: worker. Status: pending.
@@ -48,5 +48,7 @@ L2 (2026-12-19) — Contexto previo del usuario relevante (ver `odd/tasks/vmforg
 D1 (2026-12-19) — Medición del host para el diseño: QEMU 11.0.3 con netdev `socket, stream, dgram, hubport, passt, user, tap, bridge`; sin libvirt/OVS/brctl; `/dev/net/tun` presente pero tap/bridge exigen CAP_NET_ADMIN; nested virt: sí; 16 CPUs; 14 GB RAM (≈9 libres). → ADR-0028 (redes sin root) y ADR-0029 (presupuesto).
 
 D2 (2026-12-19) — Hallazgo de seguridad: el código no lee `.env` (solo variables de entorno) y `.gitignore` no lo ignoraba. Se agregan reglas `.env` y `.env.*` a `.gitignore`. La política de seguridad del entorno bloqueó crear la plantilla de variables en un archivo sensible; la plantilla se entrega por chat y queda pendiente decidir (a) un cargador de entorno propio o (b) `source` manual.
+
+D4 (2026-12-19) — Decisiones del usuario (verbatim de las opciones elegidas): ADR-0025 → «Catálogo fijo y revisado (recomendado)» (tiers T0/T1; T2 local fuera de v2); ADR-0027 → «Solo copiar e instalar con rol curado (recomendado)» (modo B descartado en v2). ADR-0025 y ADR-0027 pasan a aceptadas; el resto sigue como propuesta hasta implementarse.
 
 D3 (2026-12-19) — Diseño v2 escrito como propuesta: `docs/v2-universo-y-roles.md` y ADR-0025…0031. Pendiente: decisiones de producto (recetas fijas vs LLM libre; modo B de repos).

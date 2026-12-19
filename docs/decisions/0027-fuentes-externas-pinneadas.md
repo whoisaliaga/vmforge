@@ -1,6 +1,9 @@
 # ADR-0027 — Fuentes externas pinneadas (`sources`) y despliegue de repositorios
 
-**Estado:** propuesta · 2026-12-19 · pendiente de confirmación del usuario (decisión de seguridad)
+**Estado:** aceptada (solo modo A) · 2026-12-19 · confirmada por el usuario: «Solo copiar e instalar con rol curado»
+
+**Resolución:** el **modo B queda descartado en v2** (no se implementa `--allow-repo-code` ni `untrusted_code`).
+Se puede reabrir con un ADR nuevo si el usuario lo pide.
 
 ## Contexto
 

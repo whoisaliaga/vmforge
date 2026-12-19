@@ -1,6 +1,9 @@
 # ADR-0025 — Catálogo de roles como datos versionados; el LLM elige y parametriza
 
-**Estado:** propuesta · 2026-12-19 · pendiente de confirmación del usuario (decisión de producto)
+**Estado:** aceptada · 2026-12-19 · confirmada por el usuario: «Catálogo fijo y revisado»
+
+**Alcance de la aceptación:** tiers T0 y T1 (catálogo del proyecto, revisado, con smoke por rol). El tier T2
+(recetas locales del usuario) **no** fue elegido y queda fuera de v2; se podría reabrir con un ADR nuevo.
 
 ## Contexto
 
