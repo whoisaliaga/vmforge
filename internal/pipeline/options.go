@@ -1,17 +1,21 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
 	"os"
 
 	"github.com/judainho/vmforge/internal/build"
+	"github.com/judainho/vmforge/internal/spec"
 )
 
 // Options configures the directories used by build and verification pipelines.
+// Build optionally replaces RunBuild in RunPrompt for deterministic tests.
 type Options struct {
 	CacheDir  string
 	WorkDir   string
 	OutputDir string
+	Build     func(context.Context, spec.VMSpec, Options) (Result, error)
 }
 
 func resolveOptions(opts Options) (Options, func(), error) {

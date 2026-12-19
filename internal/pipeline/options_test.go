@@ -42,8 +42,8 @@ func TestResolveOptionsPreservesExplicitPaths(t *testing.T) {
 		t.Fatalf("resolveOptions() error = %v", err)
 	}
 	defer cleanup()
-	if got != want {
-		t.Errorf("resolveOptions() = %#v, want %#v", got, want)
+	if got.CacheDir != want.CacheDir || got.WorkDir != want.WorkDir || got.OutputDir != want.OutputDir || got.Build != nil {
+		t.Errorf("resolveOptions() = %#v, want paths %#v and nil Build", got, want)
 	}
 	if _, err := os.Stat(want.WorkDir); !os.IsNotExist(err) {
 		t.Errorf("resolveOptions created an explicit WorkDir: %v", err)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/pipeline"
 	"github.com/judainho/vmforge/internal/policy"
@@ -20,7 +21,15 @@ var (
 	errVerification = errors.New("verification failed")
 )
 
+type generatorFactory func(model string) (llm.SpecGenerator, error)
+
 func newRootCommand() *cobra.Command {
+	return newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
+		return llm.NewClaude(llm.Options{Model: model})
+	})
+}
+
+func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "vmforge",
 		Short:         "Build and verify declarative VM images",
@@ -49,25 +58,30 @@ func newRootCommand() *cobra.Command {
 			if from != "" {
 				return cobra.NoArgs(cmd, args)
 			}
-			return cobra.MaximumNArgs(1)(cmd, args)
+			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			from, _ := cmd.Flags().GetString("from")
-			if from == "" {
-				return notImplemented(cmd, args)
+			var result pipeline.Result
+			var err error
+			if from != "" {
+				input, loadErr := loadValidSpec(from, cmd.ErrOrStderr())
+				if loadErr != nil {
+					return loadErr
+				}
+				result, err = pipeline.RunBuild(cmd.Context(), input, pipeline.Options{})
+			} else {
+				model, _ := cmd.Flags().GetString("model")
+				generator, generatorErr := newGenerator(model)
+				if generatorErr != nil {
+					return generatorErr
+				}
+				result, err = pipeline.RunPrompt(cmd.Context(), args[0], generator, pipeline.Options{})
 			}
-			input, err := loadValidSpec(from, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
-			result, err := pipeline.RunBuild(cmd.Context(), input, pipeline.Options{})
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "image: %s\n", result.ImagePath)
-			fmt.Fprintf(cmd.OutOrStdout(), "manifest: %s\n", result.ManifestPath)
-			fmt.Fprintf(cmd.OutOrStdout(), "verified: %t\n", result.Verified)
-			printCheckSummary(cmd.OutOrStdout(), result.Checks)
+			printBuildSummary(cmd.OutOrStdout(), result)
 			if !result.Verified {
 				return errVerification
 			}
@@ -75,13 +89,35 @@ func newRootCommand() *cobra.Command {
 		},
 	}
 	build.Flags().String("from", "", "build from an existing spec file")
+	build.Flags().String("model", "", "Claude model for prompt-based generation (or VMFORGE_MODEL)")
 
 	generateSpec := &cobra.Command{
 		Use:   "spec <description>",
 		Short: "Generate and print a VM spec",
 		Args:  cobra.ExactArgs(1),
-		RunE:  notImplemented,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			model, _ := cmd.Flags().GetString("model")
+			generator, err := newGenerator(model)
+			if err != nil {
+				return err
+			}
+			input, err := generator.Generate(cmd.Context(), args[0], nil)
+			if err != nil {
+				return fmt.Errorf("generate spec: %w", err)
+			}
+			if failures := pipeline.DryValidate(input); len(failures) > 0 {
+				printDryValidationFeedback(cmd.ErrOrStderr(), failures)
+				return errValidation
+			}
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(input); err != nil {
+				return fmt.Errorf("print spec: %w", err)
+			}
+			return nil
+		},
 	}
+	generateSpec.Flags().String("model", "", "Claude model (or VMFORGE_MODEL)")
 	verifyCommand := &cobra.Command{
 		Use:   "verify <image>",
 		Short: "Re-run verification against a VM image",
@@ -149,6 +185,23 @@ func loadValidSpec(path string, stderr io.Writer) (spec.VMSpec, error) {
 		return spec.VMSpec{}, errValidation
 	}
 	return parsed, nil
+}
+
+func printBuildSummary(output io.Writer, result pipeline.Result) {
+	fmt.Fprintf(output, "image: %s\n", result.ImagePath)
+	fmt.Fprintf(output, "manifest: %s\n", result.ManifestPath)
+	fmt.Fprintf(output, "verified: %t\n", result.Verified)
+	printCheckSummary(output, result.Checks)
+}
+
+func printDryValidationFeedback(output io.Writer, feedback []llm.FeedbackItem) {
+	for _, failure := range feedback {
+		if failure.Class == llm.FailurePolicy {
+			fmt.Fprintf(output, "%s: %s (rule: %s)\n", failure.Field, failure.Message, failure.Rule)
+			continue
+		}
+		fmt.Fprintf(output, "%s: %s\n", failure.Field, failure.Message)
+	}
 }
 
 func printCheckSummary(output io.Writer, checks []verify.Check) bool {

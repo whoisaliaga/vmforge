@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
+	"github.com/judainho/vmforge/internal/pipeline"
+	"github.com/judainho/vmforge/internal/spec"
 	"github.com/judainho/vmforge/internal/verify"
 )
 
@@ -122,23 +126,116 @@ func TestVerifyCommandRequiresManifest(t *testing.T) {
 	}
 }
 
-func TestStubCommandsReturnNotImplemented(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{name: "build prompt", args: []string{"build", "Ubuntu with Nginx"}, want: "build: not implemented\n"},
-		{name: "spec", args: []string{"spec", "Ubuntu with Nginx"}, want: "spec: not implemented\n"},
-		{name: "eval", args: []string{"eval", "--suite", "prompts/"}, want: "eval: not implemented\n"},
+func TestPromptCommandsRequireExactlyOneDescription(t *testing.T) {
+	tests := [][]string{
+		{"spec"},
+		{"spec", "one", "two"},
+		{"build"},
+		{"build", "one", "two"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, args := range tests {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			gotCode := run(tt.args, &stdout, &stderr)
-			if gotCode != 1 || stdout.String() != "" || stderr.String() != tt.want {
-				t.Fatalf("run(%v) = code %d, stdout %q, stderr %q; want code 1, empty stdout, stderr %q", tt.args, gotCode, stdout.String(), stderr.String(), tt.want)
+			gotCode := run(args, &stdout, &stderr)
+			if gotCode != 1 || stdout.String() != "" || !strings.Contains(stderr.String(), "arg(s)") {
+				t.Fatalf("run(%v) = code %d, stdout %q, stderr %q; want argument error", args, gotCode, stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+func TestSpecCommandGeneratesValidSpec(t *testing.T) {
+	want := spec.VMSpec{
+		Name: "web", Base: spec.SupportedBase,
+		Resources: spec.Resources{CPUs: 2, MemoryMB: 2048, DiskGB: 20},
+		Packages:  []string{"nginx"}, Users: []spec.User{{Name: "deploy", SSHKeys: []string{}}},
+		Services: []string{"nginx"},
+		Firewall: spec.Firewall{Default: "deny", Allow: []spec.FirewallRule{{Port: 22, Proto: "tcp"}}},
+		Network:  spec.Network{Interfaces: []spec.Interface{{Name: "eth0", Mode: "dhcp"}}},
+	}
+	generator := llm.NewFakeGenerator(llm.FakeResponse{Spec: want})
+	root := newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
+		if model != "test-model" {
+			t.Errorf("model = %q, want test-model", model)
+		}
+		return generator, nil
+	})
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"spec", "--model", "test-model", "Ubuntu with Nginx"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("spec command error = %v, stderr %q", err, stderr.String())
+	}
+	var got spec.VMSpec
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("spec output is not JSON: %v\n%s", err, stdout.String())
+	}
+	if got.Name != want.Name || got.Base != want.Base || len(generator.Calls) != 1 || generator.Calls[0].Prompt != "Ubuntu with Nginx" {
+		t.Errorf("spec output/calls = %#v/%#v", got, generator.Calls)
+	}
+}
+
+func TestSpecCommandRejectsInvalidGeneratedSpec(t *testing.T) {
+	input := spec.VMSpec{Firewall: spec.Firewall{Default: "allow"}}
+	generator := llm.NewFakeGenerator(llm.FakeResponse{Spec: input})
+	root := newRootCommandWithGenerator(func(string) (llm.SpecGenerator, error) { return generator, nil })
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"spec", "prompt"})
+	if err := root.Execute(); !errors.Is(err, errValidation) {
+		t.Fatalf("spec command error = %v, want errValidation", err)
+	}
+	if stdout.String() != "" || !strings.Contains(stderr.String(), "firewall_default_deny") {
+		t.Errorf("spec invalid stdout/stderr = %q/%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestBuildFromDoesNotConstructGenerator(t *testing.T) {
+	calls := 0
+	root := newRootCommandWithGenerator(func(string) (llm.SpecGenerator, error) {
+		calls++
+		return nil, errors.New("unexpected generator construction")
+	})
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"build", "--from", filepath.Join(t.TempDir(), "missing.yaml")})
+	if err := root.Execute(); err == nil || !strings.HasPrefix(err.Error(), "read spec: ") {
+		t.Fatalf("build --from error = %v, want spec read error", err)
+	}
+	if calls != 0 {
+		t.Errorf("generator factory calls = %d, want 0", calls)
+	}
+}
+
+func TestPrintBuildSummaryPreservesBuildFromOutput(t *testing.T) {
+	result := pipeline.Result{
+		ImagePath: "web.qcow2", ManifestPath: "web.qcow2.manifest.json", Verified: false,
+		Checks: []verify.Check{
+			{ID: "passed.check", Passed: true},
+			{ID: "svc.nginx.service", Expected: "active", Observed: "inactive", Passed: false},
+		},
+	}
+	var output bytes.Buffer
+	printBuildSummary(&output, result)
+	want := "image: web.qcow2\n" +
+		"manifest: web.qcow2.manifest.json\n" +
+		"verified: false\n" +
+		"failed: svc.nginx.service\n" +
+		"  expected: active\n" +
+		"  observed: inactive\n" +
+		"checks: 1 passed, 1 failed\n"
+	if output.String() != want {
+		t.Errorf("printBuildSummary() = %q, want %q", output.String(), want)
+	}
+}
+
+func TestEvalCommandReturnsNotImplemented(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	gotCode := run([]string{"eval", "--suite", "prompts/"}, &stdout, &stderr)
+	if gotCode != 1 || stdout.String() != "" || stderr.String() != "eval: not implemented\n" {
+		t.Fatalf("run(eval) = code %d, stdout %q, stderr %q", gotCode, stdout.String(), stderr.String())
 	}
 }
