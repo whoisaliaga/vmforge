@@ -166,6 +166,9 @@ A8 — [Assumption] LLM aislado tras interfaz `SpecGenerator`.
 A9 — [Assumption] Semilla cloud-init: sin `cloud-localds` en el host; resuelta en el spike → ADR-0011: ISO9660 `CIDATA` propio en Go.
 A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); el resto golden/mock.
 
+S16 — Proveedor LLM (L5.1): `POST https://api.llmapi.ai/v1/chat/completions`, `Authorization: Bearer $LLM_API_KEY`, modelo `deepseek-v4.1-flash-1214-economy` (ADR-0023).
+S17 — Precios visibles en la interfaz (L5.2): tokens y USD; precios por 1M: input 0.12, output 0.48, cache 0.002 (ADR-0024).
+
 ## Tasks
 
 - T1 — Spike de boot: imagen cloud Ubuntu 24.04, semilla cloud-init, KVM; medir readiness (centinela boot-finished), puertos stock, método de semilla. Linked: S11, S12(fase 2), A1, A9. Route: inline. Status: done (evidencia D5).
@@ -180,6 +183,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: gentle-ai-worker. Status: done (evidencia D19; commit ad3269f).
 - T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: gentle-ai-worker. Status: done (evidencia D20; commit 52aa10a).
 - T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: gentle-ai-worker. Status: done (evidencia D21; commit 0406b5f).
+- T13 — Proveedor LLM llmapi OpenAI-compatible (reemplaza Anthropic SDK) + `LLM_API_KEY` / `LLM_BASE_URL` / modelo default. Linked: S16, ADR-0023. Route: gentle-ai-worker. Status: in_progress.
+- T14 — Precios tokens/USD en CLI, manifest y eval. Linked: S17, ADR-0024. Route: gentle-ai-worker. Status: in_progress.
 
 ## Log
 
@@ -434,3 +439,25 @@ D4 (2026-12-19) — Spike T1, evidencia parcial:
 - Semilla HTTP (`-smbios 'type=1,serial=ds=nocloud-net;s=http://10.0.2.2:8000/'`) **OK**: usuario `deploy` por llave, hostname `vmforge-spike`, `cloud-init status: done`. Reloj host desde el arranque de QEMU: SSH auth 21.2 s, boot-finished 21.4 s.
 - Puertos stock: `127.0.0.53:53`, `127.0.0.54:53` (systemd-resolved), `0.0.0.0:22`, `[::]:22`. Allowlist base candidata: 22, 53.
 - Cloud-init terminó a ~11.5 s de uptime del kernel en el boot anterior.
+
+L5 (2026-12-19) — Pedido del usuario (verbatim):
+
+> 1. Con respecto al modelo, debemos utilizar via API del proovedor de llmapi, el cual le brindare la información a continuación: El modelo a usar es el siguiente: deepseek-v4.1-flash-1214-economy, además la documentación de la API: curl -X POST https://api.llmapi.ai/v1/chat/completions \
+>   -H "Content-Type: application/json" \
+>   -H "Authorization: Bearer $LLM_API_KEY" \
+>   -d '{
+>   "model": "gpt-4o",
+>   "messages": [
+>     {"role": "user", "content": "Hello, how are you?"}
+>   ]
+> }' .
+> 2. Seria bueno que desde la interfaz se vea el precio tanto de dolares y tokens. Para eso te daré los precios del modelo que indique: Input: 0.12, output:0.48 y cache: 0.002 , todo para 1M.
+> 3. Estamos considerando todos los escenarios para la personalización de la VM? Qué necesitamos para configurar por ejemplo, supongamos que un usuario solicita quiero una imagen de VM de headnode de Onos y de workers tambien para Onos ,hablando de SDN, o de Openstack. Tambien si el usuario indica que quiere desplegar cierto repositorio?. Debemos considerarlo.
+> 4. Entiendo que tenemos un mejor verificación que el modelo digital, pero para las nuevas especificaciones, cómo cambia?
+> 5. Implementemos una estretagia para ser más eficiente, seria buena idea probar varios modelos?
+> 6. Debemos implementar un diseño de UI/UX completo,al estilo de Opencode, el cual es muy "bonito". Con opciones y ello. Para eso debemos investigar.
+> 7. Es buena idea poder implementar una base de datos.
+> 8. Ahora seria correcto evular expandir la paqueteria existente.
+> 9. Debemos tambien considerar esto para que el sistema sea mucho más eficiente.
+
+D23 (2026-12-19) — ADR-0023 (proveedor llmapi OpenAI-compatible + modelo deepseek-v4.1-flash-1214-economy; fallback content JSON si no hay tool_calls) y ADR-0024 (tabla de precios por 1M tokens: input 0.12, output 0.48, cache 0.002; mostrar tokens + USD en CLI/manifest/eval). T13/T14 abiertas.

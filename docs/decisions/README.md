@@ -29,6 +29,8 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0020](0020-udp68-dhcp-condicional.md) | Listener DHCP `udp/68` permitido sólo si la spec declara DHCP | aceptada |
 | [0021](0021-iface-match-mac-setname.md) | Nombre de interfaz: `match` por MAC de QEMU + `set-name` | aceptada |
 | [0022](0022-default-deny-probe-banner.md) | Probe de default-deny por banner, no por connect | aceptada |
+| [0023](0023-proveedor-llmapi-openai-compatible.md) | Proveedor LLM `llmapi` OpenAI-compatible, modelo `deepseek-v4.1-flash-1214-economy` | aceptada |
+| [0024](0024-precios-costos-visibles.md) | Precios y costo visibles (tokens y USD) | aceptada |
 
 ## Cómo leer un ADR
 
