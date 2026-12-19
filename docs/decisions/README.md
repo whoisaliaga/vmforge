@@ -35,8 +35,8 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0026](0026-acciones-tipadas.md) | Acciones tipadas ejecutadas por un intérprete fijo (fail-closed) | aceptada (spike V2) |
 | [0027](0027-fuentes-externas-pinneadas.md) | Fuentes externas pinneadas y despliegue de repositorios | aceptada (solo modo A) |
 | [0028](0028-redes-multi-vm-sin-root.md) | Redes multi-VM sin privilegios: repetidor L2 en Go sobre `dgram` de QEMU | aceptada (spike V1) |
-| [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | **propuesta** |
-| [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | **propuesta** |
+| [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | aceptada (V5/V8b) |
+| [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | aceptada (V8a/V8b) |
 | [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | **propuesta** |
 
 ## Cómo leer un ADR

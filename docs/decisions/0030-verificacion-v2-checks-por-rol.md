@@ -1,6 +1,11 @@
 # ADR-0030 — Verificación v2: checks aportados por rol y checks entre nodos
 
-**Estado:** propuesta · 2026-12-19 · extiende ADR-0003/0012/0014 y docs/verification.md
+**Estado:** aceptada · 2026-12-19 · evidencia: V8a (verify v2 puro) y V8b (3 VMs reales, 53 checks con `reach`) · extiende ADR-0003/0012/0014 y docs/verification.md
+
+**Evidencia (V8b, VMs reales):** topología `lab` con 2 `node-exporter` + 1 `scraper`: 53 checks, `verified: true`, 1 m 17 s
+(build 0,4 s, arranque 28 s, verificación 15,8 s); `reach.scraper->exporter-1:tcp/9100` y `reach.scraper->exporter-2:tcp/9100`
+pasan; con un sha256 mal pinneado el build falla cerrado nombrando el nodo (`ErrActionsFailed`) en 13,5 s y no deja QEMU
+ni manifest. Cambio de diseño respecto de la propuesta: `provides` indica el puerto por el que se ofrece (`via`).
 
 ## Contexto
 

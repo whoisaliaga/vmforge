@@ -186,7 +186,10 @@ Notas:
 - Los manifests `version: 1` siguen siendo válidos; `verify` y `manifest` distinguen por `version`.
 - El manifest nombra el rol, su versión, su tier y las **fuentes pinneadas** realmente desplegadas.
 - Layout de salida de una topología: un directorio `<salida>/<topología>/` con `<nodo>.qcow2` por nodo y su
-  `manifest.json`. El layout de una sola VM no cambia.
+  `manifest.json`. El layout de una sola VM no cambia. Las imágenes usan el mismo qcow2 que v1; la compresión
+  `zstd` es una opción (`CompressImages`, apagada por defecto) para salidas en discos chicos o en RAM.
+- Cada nodo se verifica con los checks v1 prefijados, sus checks de rol, el check `net.<nombre>.addr` de cada NIC de
+  topología y, al final, los `reach` entre nodos. `provides` declara el puerto con `via`.
 
 ### 8.6 Re-ejecución offline
 

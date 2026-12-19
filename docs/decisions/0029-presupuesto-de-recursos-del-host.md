@@ -1,6 +1,8 @@
 # ADR-0029 — Presupuesto de recursos del host para topologías
 
-**Estado:** propuesta · 2026-12-19
+**Estado:** aceptada · 2026-12-19 · implementada en V5 (`policy.CheckTopology`, `ReadHost`) y usada como compuerta previa en V8b
+(`RunTopology`). Verificada con tests unitarios (cada límite, mensajes requerido-vs-disponible); los smokes con VM inyectan un
+host fijo para no depender de la RAM libre de la máquina de pruebas.
 
 ## Contexto
 
