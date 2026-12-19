@@ -19,7 +19,7 @@ S5 — Se heredan de v1: S3.1 «El LLM no ejecuta nada. Solo rellena una especif
 A1 — [Assumption] El catálogo de roles es un conjunto de recetas YAML versionadas y revisadas; el LLM no las autora en tiempo de ejecución (ADR-0025, pendiente de confirmación).
 A2 — [Assumption] Acciones de instalación = conjunto cerrado y tipado compilado a plantillas fijas (ADR-0026).
 A3 — [Assumption] Todo contenido externo se pinnea (commit SHA completo / sha256 / huella de clave) y pasa allowlist de hosts (ADR-0027).
-A4 — [Assumption] Redes multi-VM sin root con backends de QEMU; el mecanismo exacto (mcast vs conmutador Go) lo decide un spike (ADR-0028).
+A4 — [Assumption] Redes multi-VM sin root: repetidor L2 en Go sobre `dgram` de QEMU en loopback (decidido por el spike V1, ADR-0028); multicast descartado.
 A5 — [Assumption] La política valida la suma de recursos contra el host antes de bootear (ADR-0029).
 A6 — [Assumption] La verificación suma checks aportados por rol y checks entre nodos, mismo arnés para ambos brazos (ADR-0030).
 A7 — [Assumption] El LLM recibe un resumen estable del catálogo y puede responder `report_unsupported` (ADR-0031).
@@ -27,7 +27,7 @@ A8 — [Assumption] Plataformas pesadas (OpenStack completo) quedan fuera del al
 
 ## Tasks
 
-- V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: in_progress.
+- V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: done (evidencia D5; ADR-0028 aceptada).
 - V2 — Spike de instalación por acciones tipadas en 1 VM (`fetch_archive` con sha256 + `write_template` + `systemd_enable`) y medir tiempos. Linked: S2, A2. Route: inline. Status: pending.
 - V3 — Confirmar con el usuario ADR-0025 y ADR-0027. Linked: S1, S2, A1, A3. Route: parent. Status: done (evidencia D4; ADR-0025 y ADR-0027 aceptadas; 0026/0029/0030/0031 se aceptan al implementarse, 0028 tras V1).
 - V4 — `docs/verification.md` v2: checks por rol y cross-node, manifest por topología. Linked: S3, A6. Route: inline. Status: pending.
@@ -48,6 +48,8 @@ L2 (2026-12-19) — Contexto previo del usuario relevante (ver `odd/tasks/vmforg
 D1 (2026-12-19) — Medición del host para el diseño: QEMU 11.0.3 con netdev `socket, stream, dgram, hubport, passt, user, tap, bridge`; sin libvirt/OVS/brctl; `/dev/net/tun` presente pero tap/bridge exigen CAP_NET_ADMIN; nested virt: sí; 16 CPUs; 14 GB RAM (≈9 libres). → ADR-0028 (redes sin root) y ADR-0029 (presupuesto).
 
 D2 (2026-12-19) — Hallazgo de seguridad: el código no lee `.env` (solo variables de entorno) y `.gitignore` no lo ignoraba. Se agregan reglas `.env` y `.env.*` a `.gitignore`. La política de seguridad del entorno bloqueó crear la plantilla de variables en un archivo sensible; la plantilla se entrega por chat y queda pendiente decidir (a) un cargador de entorno propio o (b) `source` manual.
+
+D5 (2026-12-19) — V1 cerrado (spike de red, código descartable en /tmp): 3 VMs en L2 10.10.0.0/24 sin root. Multicast: 0% pérdida, RTT 0,47–0,75 ms, listas en 22,7–24,1 s, pero se une al grupo en la interfaz física `wlp0s20f3` (no en `lo`) → fuga a la LAN. Repetidor Go + `dgram` loopback: 0% pérdida, RTT 0,68–1,10 ms, listas en 24,3–25,7 s, aislado en loopback. Decisión: repetidor Go (ADR-0028 aceptada). Nota: la base cacheada en /tmp se había borrado; se re-descargó con SHA-256 igual al pin (8b30889c…). Spike con semilla HTTP + runcmd; el camino de producción (seed ISO + network-config por MAC) se confirma en V7.
 
 D4 (2026-12-19) — Decisiones del usuario (verbatim de las opciones elegidas): ADR-0025 → «Catálogo fijo y revisado (recomendado)» (tiers T0/T1; T2 local fuera de v2); ADR-0027 → «Solo copiar e instalar con rol curado (recomendado)» (modo B descartado en v2). ADR-0025 y ADR-0027 pasan a aceptadas; el resto sigue como propuesta hasta implementarse.
 
