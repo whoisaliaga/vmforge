@@ -21,11 +21,16 @@ type Options struct {
 func resolveOptions(opts Options) (Options, func(), error) {
 	cleanup := func() {}
 	if opts.CacheDir == "" {
-		cacheDir, err := build.DefaultCacheDir()
-		if err != nil {
-			return Options{}, cleanup, fmt.Errorf("resolve default cache directory: %w", err)
+		// Precedence: explicit option > VMFORGE_CACHE_DIR > user cache directory.
+		if envDir := os.Getenv("VMFORGE_CACHE_DIR"); envDir != "" {
+			opts.CacheDir = envDir
+		} else {
+			cacheDir, err := build.DefaultCacheDir()
+			if err != nil {
+				return Options{}, cleanup, fmt.Errorf("resolve default cache directory: %w", err)
+			}
+			opts.CacheDir = cacheDir
 		}
-		opts.CacheDir = cacheDir
 	}
 	if opts.WorkDir == "" {
 		workDir, err := os.MkdirTemp("", "vmforge-")

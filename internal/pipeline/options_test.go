@@ -11,6 +11,7 @@ import (
 func TestResolveOptionsDefaults(t *testing.T) {
 	cacheRoot := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	t.Setenv("VMFORGE_CACHE_DIR", "") // keep the defaults test hermetic
 	got, cleanup, err := resolveOptions(Options{})
 	if err != nil {
 		t.Fatalf("resolveOptions() error = %v", err)
