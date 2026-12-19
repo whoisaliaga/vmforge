@@ -21,7 +21,9 @@ expose:
   - port: 9100
     proto: tcp
     name: metrics
-provides: [metrics-endpoint]
+provides:
+  - name: metrics-endpoint
+    via: metrics
 checks:
   - kind: systemd_active
     unit: node_exporter.service

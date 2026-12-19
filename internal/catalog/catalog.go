@@ -72,7 +72,7 @@ type Role struct {
 	Sources  []Source         `yaml:"sources,omitempty" json:"sources,omitempty"`
 	Actions  []Action         `yaml:"actions,omitempty" json:"actions,omitempty"`
 	Expose   []Expose         `yaml:"expose,omitempty" json:"expose,omitempty"`
-	Provides []string         `yaml:"provides,omitempty" json:"provides,omitempty"`
+	Provides []Provide        `yaml:"provides,omitempty" json:"provides,omitempty"`
 	Requires []string         `yaml:"requires,omitempty" json:"requires,omitempty"`
 	Checks   []Check          `yaml:"checks,omitempty" json:"checks,omitempty"`
 }
@@ -115,6 +115,12 @@ type Expose struct {
 	Port  int    `yaml:"port" json:"port"`
 	Proto string `yaml:"proto" json:"proto"`
 	Name  string `yaml:"name" json:"name"`
+}
+
+// Provide declares one capability served through a named expose port of the same role.
+type Provide struct {
+	Name string `yaml:"name" json:"name"`
+	Via  string `yaml:"via" json:"via"`
 }
 
 // Check declares one verification check contributed by a role.
@@ -249,7 +255,7 @@ func (c *Catalog) Summary() string {
 				fmt.Fprintf(&out, "  %s: %s\n", paramName, describeParam(role.Params[paramName]))
 			}
 		}
-		fmt.Fprintf(&out, "provides: %s\n", joinOrNone(sortedCopy(role.Provides)))
+		fmt.Fprintf(&out, "provides: %s\n", formatProvides(role))
 		fmt.Fprintf(&out, "requires: %s\n", joinOrNone(sortedCopy(role.Requires)))
 		if len(role.Expose) == 0 {
 			out.WriteString("expose: none\n")
@@ -330,6 +336,34 @@ func joinOrNone(values []string) string {
 		return "none"
 	}
 	return strings.Join(values, ", ")
+}
+
+func formatProvides(role Role) string {
+	if len(role.Provides) == 0 {
+		return "none"
+	}
+	provides := append([]Provide(nil), role.Provides...)
+	sort.Slice(provides, func(i, j int) bool {
+		if provides[i].Name != provides[j].Name {
+			return provides[i].Name < provides[j].Name
+		}
+		return provides[i].Via < provides[j].Via
+	})
+	exposes := make(map[string]Expose, len(role.Expose))
+	for _, exposed := range role.Expose {
+		if _, exists := exposes[exposed.Name]; !exists {
+			exposes[exposed.Name] = exposed
+		}
+	}
+	parts := make([]string, len(provides))
+	for i, provided := range provides {
+		if exposed, ok := exposes[provided.Via]; ok {
+			parts[i] = fmt.Sprintf("%s via %s/%d(%s)", provided.Name, exposed.Proto, exposed.Port, provided.Via)
+			continue
+		}
+		parts[i] = fmt.Sprintf("%s via %s", provided.Name, provided.Via)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Resolve applies defaults, validates every parameter, rejects unknown
@@ -542,6 +576,7 @@ func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError
 		validateAction(fmt.Sprintf("actions[%d]", i), action, sourceKinds, add)
 	}
 
+	exposeNames := make(map[string]struct{}, len(role.Expose))
 	for i, exposed := range role.Expose {
 		prefix := fmt.Sprintf("expose[%d]", i)
 		if exposed.Port < 1 || exposed.Port > 65535 {
@@ -552,12 +587,30 @@ func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError
 		}
 		if strings.TrimSpace(exposed.Name) == "" {
 			add(prefix+".name", "name is required")
+		} else if _, exists := exposeNames[exposed.Name]; exists {
+			add(prefix+".name", "must not be duplicated")
+		} else {
+			exposeNames[exposed.Name] = struct{}{}
 		}
 	}
 
-	for i, capability := range role.Provides {
-		if !roleNamePattern.MatchString(capability) {
-			add(fmt.Sprintf("provides[%d]", i), "must match ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
+	providedNames := make(map[string]struct{}, len(role.Provides))
+	for i, provided := range role.Provides {
+		prefix := fmt.Sprintf("provides[%d]", i)
+		if !roleNamePattern.MatchString(provided.Name) {
+			add(prefix+".name", "must match ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
+		}
+		if provided.Name != "" {
+			if _, exists := providedNames[provided.Name]; exists {
+				add(prefix+".name", "must not be duplicated")
+			} else {
+				providedNames[provided.Name] = struct{}{}
+			}
+		}
+		if provided.Via == "" {
+			add(prefix+".via", "via is required")
+		} else if _, exists := exposeNames[provided.Via]; !exists {
+			add(prefix+".via", fmt.Sprintf("must reference an expose name of the same role, got %q", provided.Via))
 		}
 	}
 	for i, capability := range role.Requires {

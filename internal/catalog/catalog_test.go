@@ -60,7 +60,9 @@ expose:
   - port: 443
     proto: tcp
     name: https
-provides: [app-api]
+provides:
+  - name: app-api
+    via: https
 requires: [db]
 checks:
   - kind: systemd_active
@@ -291,12 +293,36 @@ func TestLoadValidationRules(t *testing.T) {
 			wantMessage: "tcp or udp",
 		},
 		{
+			name: "plain string provides rejected",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "provides:\n  - name: app-api\n    via: https", "provides: [app-api]")
+			},
+			wantField:   "$",
+			wantMessage: "cannot unmarshal",
+		},
+		{
 			name: "bad capability name",
 			mutate: func(t *testing.T, y string) string {
-				return replaceOnce(t, y, "provides: [app-api]", "provides: [App_API]")
+				return replaceOnce(t, y, "  - name: app-api\n    via: https", "  - name: App_API\n    via: https")
 			},
-			wantField:   "provides[0]",
+			wantField:   "provides[0].name",
 			wantMessage: "must match",
+		},
+		{
+			name: "provide via unknown expose",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    via: https", "    via: missing")
+			},
+			wantField:   "provides[0].via",
+			wantMessage: "expose",
+		},
+		{
+			name: "duplicate provided capability names",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "provides:\n  - name: app-api\n    via: https\n", "provides:\n  - name: app-api\n    via: https\n  - name: app-api\n    via: https\n")
+			},
+			wantField:   "provides[1].name",
+			wantMessage: "duplicated",
 		},
 		{
 			name: "http_get path must be absolute",
@@ -554,18 +580,26 @@ params:
   name:
     type: string
     pattern: "^[a-z]+$"
-provides: [api]
 expose:
   - port: 80
     proto: tcp
     name: http
+provides:
+  - name: api
+    via: http
 `
 	const zeta = `role: zeta
 version: 2
 tier: curated
 summary: Zeta role
 requires: [api]
-provides: [zeta-api]
+expose:
+  - port: 9000
+    proto: tcp
+    name: metrics
+provides:
+  - name: zeta-api
+    via: metrics
 `
 	fsys := mapFS(map[string]string{
 		"roles/b-zeta.yaml":  zeta,
@@ -588,20 +622,47 @@ provides: [zeta-api]
 		"params:",
 		`  count: int[1..4] default=2`,
 		`  name: string pattern="^[a-z]+$"`,
-		"provides: api",
+		"provides: api via tcp/80(http)",
 		"requires: none",
 		"expose: tcp/80(http)",
 		"",
 		"role zeta (version 2)",
 		"summary: Zeta role",
 		"params: none",
-		"provides: zeta-api",
+		"provides: zeta-api via tcp/9000(metrics)",
 		"requires: api",
-		"expose: none",
+		"expose: tcp/9000(metrics)",
 		"",
 	}, "\n")
 	if got := first.Summary(); got != want {
 		t.Fatalf("Summary() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSummarySortsMultipleProvidesWithPorts(t *testing.T) {
+	const yaml = `role: multi
+version: 1
+tier: curated
+summary: Multi capability role
+expose:
+  - port: 443
+    proto: tcp
+    name: https
+  - port: 53
+    proto: udp
+    name: dns
+provides:
+  - name: zeta
+    via: https
+  - name: alpha
+    via: dns
+`
+	cat, err := loadRole(t, yaml)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !strings.Contains(cat.Summary(), "provides: alpha via udp/53(dns), zeta via tcp/443(https)") {
+		t.Fatalf("Summary() does not include sorted provides with ports:\n%s", cat.Summary())
 	}
 }
 
@@ -641,7 +702,7 @@ func TestDefaultCatalogContainsNodeExporter(t *testing.T) {
 	if len(role.Expose) != 1 || role.Expose[0] != (catalog.Expose{Port: 9100, Proto: "tcp", Name: "metrics"}) {
 		t.Fatalf("node-exporter expose = %#v", role.Expose)
 	}
-	if len(role.Provides) != 1 || role.Provides[0] != "metrics-endpoint" || len(role.Requires) != 0 {
+	if !reflect.DeepEqual(role.Provides, []catalog.Provide{{Name: "metrics-endpoint", Via: "metrics"}}) || len(role.Requires) != 0 {
 		t.Fatalf("node-exporter capabilities = provides %v requires %v", role.Provides, role.Requires)
 	}
 	if len(role.Checks) != 3 {
@@ -656,7 +717,7 @@ func TestDefaultCatalogContainsNodeExporter(t *testing.T) {
 	if role.Checks[2].Kind != "http_get" || role.Checks[2].Port != 9100 || role.Checks[2].Path != "/metrics" || !reflect.DeepEqual(role.Checks[2].Expect, []int{200}) {
 		t.Fatalf("http check = %#v", role.Checks[2])
 	}
-	if !strings.Contains(cat.Summary(), "role node-exporter (version 1)") || !strings.Contains(cat.Summary(), "provides: metrics-endpoint") {
+	if !strings.Contains(cat.Summary(), "role node-exporter (version 1)") || !strings.Contains(cat.Summary(), "provides: metrics-endpoint via tcp/9100(metrics)") {
 		t.Fatalf("Summary() does not describe node-exporter:\n%s", cat.Summary())
 	}
 }

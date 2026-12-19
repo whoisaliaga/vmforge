@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -67,6 +68,16 @@ type ExpandedNode struct {
 	Networks  []Attachment   `yaml:"networks,omitempty" json:"networks,omitempty"`
 	Provides  []string       `yaml:"provides,omitempty" json:"provides,omitempty"`
 	Requires  []string       `yaml:"requires,omitempty" json:"requires,omitempty"`
+}
+
+// Link is one capability connection from a requiring node to a provider node.
+type Link struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Capability string `json:"capability"`
+	Proto      string `json:"proto"`
+	Port       int    `json:"port"`
+	ToIP       string `json:"to_ip"`
 }
 
 // Parse decodes exactly one YAML or JSON document and rejects unknown fields.
@@ -213,8 +224,8 @@ func Validate(t Topology, c *catalog.Catalog) []spec.ValidationError {
 		if !roleOK[i] {
 			continue
 		}
-		for _, capability := range roles[i].Provides {
-			providedCapabilities[capability] = struct{}{}
+		for _, provided := range roles[i].Provides {
+			providedCapabilities[provided.Name] = struct{}{}
 		}
 	}
 	for i, node := range t.Nodes {
@@ -224,6 +235,22 @@ func Validate(t Topology, c *catalog.Catalog) []spec.ValidationError {
 		for _, capability := range roles[i].Requires {
 			if _, provided := providedCapabilities[capability]; !provided {
 				add(fmt.Sprintf("nodes[%d].requires", i), fmt.Sprintf("node %q requires capability %q, but no node provides it", node.Name, capability))
+				continue
+			}
+			anyProvider := false
+			shared := false
+			for j := range t.Nodes {
+				if j == i || !roleOK[j] || !roleProvides(roles[j], capability) {
+					continue
+				}
+				anyProvider = true
+				if nodesShareNetwork(node, t.Nodes[j]) {
+					shared = true
+					break
+				}
+			}
+			if !shared && (anyProvider || roleProvides(roles[i], capability)) {
+				add(fmt.Sprintf("nodes[%d].requires", i), fmt.Sprintf("node %q requires capability %q, but shares no network with any provider (missing shared network)", node.Name, capability))
 			}
 		}
 	}
@@ -347,9 +374,45 @@ func detectCycle(nodes []Node, roles []catalog.Role, roleOK []bool) []int {
 }
 
 func roleProvides(role catalog.Role, capability string) bool {
+	_, ok := roleProvide(role, capability)
+	return ok
+}
+
+func roleProvide(role catalog.Role, capability string) (catalog.Provide, bool) {
 	for _, provided := range role.Provides {
-		if provided == capability {
-			return true
+		if provided.Name == capability {
+			return provided, true
+		}
+	}
+	return catalog.Provide{}, false
+}
+
+func roleExpose(role catalog.Role, name string) (catalog.Expose, bool) {
+	for _, exposed := range role.Expose {
+		if exposed.Name == name {
+			return exposed, true
+		}
+	}
+	return catalog.Expose{}, false
+}
+
+func roleProvideNames(provides []catalog.Provide) []string {
+	if len(provides) == 0 {
+		return nil
+	}
+	names := make([]string, len(provides))
+	for i, provided := range provides {
+		names[i] = provided.Name
+	}
+	return names
+}
+
+func nodesShareNetwork(a, b Node) bool {
+	for _, left := range a.Networks {
+		for _, right := range b.Networks {
+			if left == right {
+				return true
+			}
 		}
 	}
 	return false
@@ -420,7 +483,7 @@ func Expand(t Topology, c *catalog.Catalog) ([]ExpandedNode, error) {
 				Role:      node.Role,
 				Params:    copyParams(resolved.Params),
 				Resources: node.Resources,
-				Provides:  append([]string(nil), role.Provides...),
+				Provides:  roleProvideNames(role.Provides),
 				Requires:  append([]string(nil), role.Requires...),
 			}
 			for _, networkName := range node.Networks {
@@ -524,6 +587,74 @@ func BootOrder(nodes []ExpandedNode) [][]ExpandedNode {
 		waves = append(waves, wave)
 	}
 	return waves
+}
+
+// Links derives one link for every requiring node and every other node whose
+// role provides the required capability. Links are ordered by requirer
+// expansion order, then capability name, then provider order. ToIP is the
+// provider's address on the first network shared with the requirer, following
+// the requirer's attachment order.
+func Links(nodes []ExpandedNode, c *catalog.Catalog) ([]Link, error) {
+	if c == nil {
+		return nil, fmt.Errorf("topology: catalog is required")
+	}
+	links := make([]Link, 0)
+	for i, requirer := range nodes {
+		requirerRole, ok := c.Get(requirer.Role)
+		if !ok {
+			return nil, fmt.Errorf("topology: node %q has unknown role %q", requirer.Name, requirer.Role)
+		}
+		capabilities := append([]string(nil), requirerRole.Requires...)
+		sort.Strings(capabilities)
+		seenCapability := make(map[string]struct{}, len(capabilities))
+		for _, capability := range capabilities {
+			if _, seen := seenCapability[capability]; seen {
+				continue
+			}
+			seenCapability[capability] = struct{}{}
+			for j, provider := range nodes {
+				if i == j {
+					continue
+				}
+				providerRole, ok := c.Get(provider.Role)
+				if !ok {
+					return nil, fmt.Errorf("topology: node %q has unknown role %q", provider.Name, provider.Role)
+				}
+				provided, ok := roleProvide(providerRole, capability)
+				if !ok {
+					continue
+				}
+				exposed, ok := roleExpose(providerRole, provided.Via)
+				if !ok {
+					return nil, fmt.Errorf("topology: node %q role %q provides %q via unknown expose %q", provider.Name, provider.Role, capability, provided.Via)
+				}
+				toIP, ok := sharedIP(requirer, provider)
+				if !ok {
+					return nil, fmt.Errorf("topology: link %q -> %q for capability %q has no shared network", requirer.Name, provider.Name, capability)
+				}
+				links = append(links, Link{
+					From:       requirer.Name,
+					To:         provider.Name,
+					Capability: capability,
+					Proto:      exposed.Proto,
+					Port:       exposed.Port,
+					ToIP:       toIP,
+				})
+			}
+		}
+	}
+	return links, nil
+}
+
+func sharedIP(requirer, provider ExpandedNode) (string, bool) {
+	for _, wanted := range requirer.Networks {
+		for _, candidate := range provider.Networks {
+			if candidate.Network == wanted.Network {
+				return candidate.IP, true
+			}
+		}
+	}
+	return "", false
 }
 
 func containsString(values []string, target string) bool {

@@ -20,7 +20,13 @@ params:
     min: 1
     max: 10
     default: 5
-provides: [api]
+expose:
+  - port: 8080
+    proto: tcp
+    name: api
+provides:
+  - name: api
+    via: api
 `
 
 const testRoleWorker = `role: worker
@@ -34,14 +40,33 @@ const testRoleDB = `role: db
 version: 1
 tier: curated
 summary: Database
-provides: [database]
+expose:
+  - port: 5432
+    proto: tcp
+    name: database
+provides:
+  - name: database
+    via: database
+`
+
+const testRoleMulti = `role: multi
+version: 1
+tier: curated
+summary: Multi capability consumer
+requires: [database, api]
 `
 
 const testRoleCycleA = `role: cycle-a
 version: 1
 tier: curated
 summary: Cycle A
-provides: [cap-a]
+expose:
+  - port: 9001
+    proto: tcp
+    name: cap-a-port
+provides:
+  - name: cap-a
+    via: cap-a-port
 requires: [cap-b]
 `
 
@@ -49,7 +74,13 @@ const testRoleCycleB = `role: cycle-b
 version: 1
 tier: curated
 summary: Cycle B
-provides: [cap-b]
+expose:
+  - port: 9002
+    proto: tcp
+    name: cap-b-port
+provides:
+  - name: cap-b
+    via: cap-b-port
 requires: [cap-a]
 `
 
@@ -60,15 +91,31 @@ summary: Orphan
 requires: [ghost]
 `
 
+const testRoleSelfish = `role: selfish
+version: 1
+tier: curated
+summary: Self capability provider
+expose:
+  - port: 7000
+    proto: tcp
+    name: self
+provides:
+  - name: self-cap
+    via: self
+requires: [self-cap]
+`
+
 func testCatalog(t *testing.T) *catalog.Catalog {
 	t.Helper()
 	fsys := fstest.MapFS{
 		"roles/controller.yaml": &fstest.MapFile{Data: []byte(testRoleController)},
 		"roles/worker.yaml":     &fstest.MapFile{Data: []byte(testRoleWorker)},
 		"roles/db.yaml":         &fstest.MapFile{Data: []byte(testRoleDB)},
+		"roles/multi.yaml":      &fstest.MapFile{Data: []byte(testRoleMulti)},
 		"roles/cycle-a.yaml":    &fstest.MapFile{Data: []byte(testRoleCycleA)},
 		"roles/cycle-b.yaml":    &fstest.MapFile{Data: []byte(testRoleCycleB)},
 		"roles/orphan.yaml":     &fstest.MapFile{Data: []byte(testRoleOrphan)},
+		"roles/selfish.yaml":    &fstest.MapFile{Data: []byte(testRoleSelfish)},
 	}
 	cat, err := catalog.Load(fsys)
 	if err != nil {
@@ -303,10 +350,10 @@ func TestValidateRules(t *testing.T) {
 			name: "dependency cycle",
 			mutate: func(tp *topology.Topology) {
 				tp.Nodes = []topology.Node{
-					{Name: "a", Role: "cycle-a", Resources: spec.Resources{CPUs: 1, MemoryMB: 512, DiskGB: 5}},
-					{Name: "b", Role: "cycle-b", Resources: spec.Resources{CPUs: 1, MemoryMB: 512, DiskGB: 5}},
+					{Name: "a", Role: "cycle-a", Resources: spec.Resources{CPUs: 1, MemoryMB: 512, DiskGB: 5}, Networks: []string{"shared"}},
+					{Name: "b", Role: "cycle-b", Resources: spec.Resources{CPUs: 1, MemoryMB: 512, DiskGB: 5}, Networks: []string{"shared"}},
 				}
-				tp.Networks = nil
+				tp.Networks = []topology.Network{{Name: "shared", Kind: "isolated", CIDR: "10.10.0.0/24"}}
 			},
 			wantField:   "nodes",
 			wantMessage: "dependency cycle",
@@ -328,6 +375,23 @@ func TestValidateRules(t *testing.T) {
 				t.Fatalf("Validate() errors = %#v, want field %q with message containing %q", got, tt.wantField, tt.wantMessage)
 			}
 		})
+	}
+}
+
+func TestValidateRequiresSharedNetwork(t *testing.T) {
+	tp := validTopology(t)
+	tp.Networks = append(tp.Networks, topology.Network{Name: "other", Kind: "isolated", CIDR: "10.20.0.0/24"})
+	tp.Nodes[0].Networks = []string{"other"}
+	got := topology.Validate(tp, testCatalog(t))
+	found := false
+	for _, item := range got {
+		if item.Field == "nodes[1].requires" && strings.Contains(item.Message, "worker") &&
+			strings.Contains(item.Message, "api") && strings.Contains(item.Message, "network") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Validate() errors = %#v, want a shared-network error naming worker, api and network", got)
 	}
 }
 
@@ -478,9 +542,11 @@ func TestExpandRejectsInvalidTopology(t *testing.T) {
 func TestBootOrderWaves(t *testing.T) {
 	const yaml = `name: waves
 nodes:
-  - { name: worker, role: worker, count: 2, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 } }
-  - { name: control, role: controller, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 } }
-  - { name: data, role: db, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 } }
+  - { name: worker, role: worker, count: 2, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }, networks: [lab] }
+  - { name: control, role: controller, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }, networks: [lab] }
+  - { name: data, role: db, resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }, networks: [lab] }
+networks:
+  - { name: lab, kind: isolated, cidr: 10.10.0.0/24 }
 `
 	nodes := mustExpand(t, yaml)
 	waves := topology.BootOrder(nodes)
@@ -500,4 +566,86 @@ nodes:
 	if got := waveNames(waves[1]); strings.Join(got, ",") != "worker-1,worker-2" {
 		t.Fatalf("wave[1] = %v, want [worker-1 worker-2]", got)
 	}
+}
+
+func TestLinksOrderingPortsAndSharedNetworkIP(t *testing.T) {
+	const yaml = `name: links-lab
+nodes:
+  - name: ctl
+    role: controller
+    count: 2
+    resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }
+    networks: [back, front]
+  - name: multi
+    role: multi
+    resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }
+    networks: [front, back]
+  - name: data
+    role: db
+    resources: { cpus: 1, memory_mb: 512, disk_gb: 5 }
+    networks: [back]
+networks:
+  - { name: front, kind: isolated, cidr: 10.10.0.0/24 }
+  - { name: back, kind: isolated, cidr: 10.20.0.0/24 }
+`
+	nodes := mustExpand(t, yaml)
+	links, err := topology.Links(nodes, testCatalog(t))
+	if err != nil {
+		t.Fatalf("Links() error = %v", err)
+	}
+	want := []topology.Link{
+		{From: "multi", To: "ctl-1", Capability: "api", Proto: "tcp", Port: 8080, ToIP: "10.10.0.10"},
+		{From: "multi", To: "ctl-2", Capability: "api", Proto: "tcp", Port: 8080, ToIP: "10.10.0.11"},
+		{From: "multi", To: "data", Capability: "database", Proto: "tcp", Port: 5432, ToIP: "10.20.0.13"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("Links() returned %d links, want %d: %#v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %#v, want %#v", i, links[i], want[i])
+		}
+	}
+
+	again, err := topology.Links(nodes, testCatalog(t))
+	if err != nil {
+		t.Fatalf("second Links() error = %v", err)
+	}
+	if strings.Join(linkStrings(links), "|") != strings.Join(linkStrings(again), "|") {
+		t.Fatal("Links() is not deterministic")
+	}
+}
+
+func TestLinksNeverLinkNodeToItself(t *testing.T) {
+	nodes := []topology.ExpandedNode{{
+		Name:     "solo",
+		Role:     "selfish",
+		Networks: []topology.Attachment{{Network: "lab", IP: "10.10.0.10"}},
+	}}
+	links, err := topology.Links(nodes, testCatalog(t))
+	if err != nil {
+		t.Fatalf("Links() error = %v", err)
+	}
+	if len(links) != 0 {
+		t.Fatalf("Links() = %#v, want no self-link", links)
+	}
+}
+
+func TestLinksRejectProviderWithoutSharedNetwork(t *testing.T) {
+	nodes := []topology.ExpandedNode{
+		{Name: "ctl", Role: "controller", Networks: []topology.Attachment{{Network: "front", IP: "10.10.0.10"}}},
+		{Name: "worker", Role: "worker", Networks: []topology.Attachment{{Network: "back", IP: "10.20.0.10"}}},
+	}
+	_, err := topology.Links(nodes, testCatalog(t))
+	if err == nil || !strings.Contains(err.Error(), "api") || !strings.Contains(err.Error(), "network") {
+		t.Fatalf("Links() error = %v, want capability and shared-network context", err)
+	}
+}
+
+func linkStrings(links []topology.Link) []string {
+	out := make([]string, len(links))
+	for i, link := range links {
+		out[i] = link.From + "->" + link.To + ":" + link.Capability + ":" + link.Proto + ":" + link.ToIP
+	}
+	return out
 }
