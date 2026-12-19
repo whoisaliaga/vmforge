@@ -173,8 +173,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T3 — Esqueleto Go: `cmd/vmforge`, `internal/spec` (tipos + validación + `^[a-z0-9.+_-]+$`), `internal/policy`. Linked: S4, S5, S9, S12(0,4), A3, A7, A8. Route: gentle-ai-worker. Status: done (evidencia D7; commit e82840a).
 - T4 — `internal/render`: cloud-init declarativo, cero `runcmd`. Linked: S4, S5, A3. Route: gentle-ai-worker. Status: done (evidencia D9; commit 554654e).
 - T5 — `internal/build`: cache de base + SHA-256, overlay qcow2, semilla. Linked: S4, S12(2), S13. Route: gentle-ai-worker. Status: done (evidencia D11; commit d72d9db).
-- T6 — `internal/runner`: QEMU/KVM headless, `WaitReady` con centinela, timeout. Linked: S12(2), A1. Route: gentle-ai-worker. Status: in_progress.
-- T7 — `internal/verify`: checks derivados de la spec (servicios, usuarios, puertos declarados, firewall, ssh). Linked: S6, A2. Route: inline. Status: pending.
+- T6 — `internal/runner`: QEMU/KVM headless, `WaitReady` con centinela, timeout. Linked: S12(2), A1. Route: gentle-ai-worker. Status: done (evidencia D12; commit dcb574e).
+- T7 — `internal/verify`: checks derivados de la spec (servicios, usuarios, puertos declarados, firewall, ssh). Linked: S6, A2. Route: gentle-ai-worker. Status: in_progress.
 - T8 — `internal/manifest` + `vmforge verify <imagen>` / `vmforge manifest <imagen>` offline. Linked: S7, S9, A5. Route: inline. Status: pending.
 - T9 — `internal/llm`: `SpecGenerator` + Claude tool use + bucle de corrección con validación seca y cap. Linked: S3, S12(1,3), A6, A8. Route: inline. Status: pending.
 - T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: inline. Status: pending.
@@ -387,6 +387,8 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D12 (2026-12-19) — T6 cerrado (gentle-ai-worker): `internal/runner` con `Start` (argv directo sin shell, detección de KVM y aviso de fallback a emulación, puerto SSH libre automático, ExtraHostForwards), `WaitReady` (SSH + centinela `boot-finished`, timeout duro), `Dial`/`Run` (x/crypto/ssh v0.62.0), `Stop` (SIGTERM+SIGKILL, reap). 6 tests unitarios sin KVM ni VM real. `go test ./...`: 6 paquetes OK; vet limpio. Commit dcb574e.
 
 D11 (2026-12-19) — T5 cerrado (gentle-ai-worker): `internal/build` con catálogo pineado (ADR-0016), `EnsureBase` (descarga+hash+rename atómico, re-verificación en caché), writer ISO9660 `CIDATA` en Go puro con archivos multi-sector y network-config opcional, `CreateOverlay` con `qemu-img` y `Build` end-to-end; 18 tests offline (httptest + base qcow2 mínima). `go test ./...`: 5 paquetes OK; vet limpio. Commit d72d9db.
 
