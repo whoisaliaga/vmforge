@@ -105,6 +105,11 @@ checks con `expected`/`observed`, y el veredicto `verified`.
 `vmforge verify <imagen>` vuelve a correr los checks contra la spec registrada en el manifest **sin llamar
 al LLM** (ADR-0006). Requiere la imagen y la spec registradas.
 
+Observa la imagen **tal como se entregó** (ADR-0032): arranca un overlay nuevo con un seed de solo acceso (usuarios,
+clave nueva, red e intérprete); **no** reinstala paquetes ni vuelve a aplicar el firewall. Lo que no quedó
+persistido en la imagen aparece como check fallido. Un build verifica la VM viva; la imagen final se comprueba con
+`verify` (ver el punto 3 pendiente del ADR-0032).
+
 ## 8. Extensión v2: roles, topologías y checks entre nodos
 
 **Estado:** propuesta (ADR-0030) · se acepta al implementar V8 · los IDs y semánticas de §1–§7 **no cambian**.

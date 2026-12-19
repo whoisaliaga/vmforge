@@ -136,7 +136,7 @@ Flags disponibles:
 | `eval` | `--suite <directorio>` (obligatorio) y `--model <modelo>` para ambos brazos. |
 | `validate`, `verify`, `manifest` | Sin flags propios; detectan v1 (spec/imagen) o topología por el archivo o directorio. |
 
-`verify` exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`; si recibe un directorio, usa el `manifest.json` v2 de la topología. `manifest` imprime el JSON del manifest v1 y un resumen legible del manifest v2. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+`verify` observa la imagen tal como se entregó (arranca un overlay nuevo con un seed de solo acceso: no reinstala paquetes ni vuelve a aplicar el firewall) y exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`; si recibe un directorio, usa el `manifest.json` v2 de la topología. `manifest` imprime el JSON del manifest v1 y un resumen legible del manifest v2. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
 
 ### Topologías multi-VM (v2)
 
