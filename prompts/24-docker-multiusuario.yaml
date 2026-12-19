@@ -1,0 +1,12 @@
+prompt: "Prepara un host Docker Ubuntu con git y curl. Crea dev con sudo y operator sin sudo, deja Docker activo y restringe el tráfico entrante a SSH."
+spec:
+  name: docker-multiusuario
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 3072, disk_gb: 30}
+  packages: [docker.io, git, curl]
+  users:
+  - {name: dev, ssh_keys: [], sudo: true}
+  - {name: operator, ssh_keys: [], sudo: false}
+  services: [docker]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

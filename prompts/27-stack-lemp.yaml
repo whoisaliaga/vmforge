@@ -1,0 +1,11 @@
+prompt: "Crea un stack LEMP en Ubuntu con Nginx, MariaDB y PHP CLI. Añade lempadmin sin sudo, mantén Nginx y MariaDB activos y abre únicamente TCP 22 y TCP 80."
+spec:
+  name: stack-lemp
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 40}
+  packages: [nginx, mariadb-server, php-cli]
+  users:
+  - {name: lempadmin, ssh_keys: [], sudo: false}
+  services: [nginx, mariadb]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

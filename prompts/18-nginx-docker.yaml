@@ -1,0 +1,11 @@
+prompt: "Crea un servidor Ubuntu con Nginx y Docker activos, usuario deploy sin sudo y firewall que permita solamente SSH y HTTP."
+spec:
+  name: stack-nginx-docker
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 25}
+  packages: [nginx, docker.io]
+  users:
+  - {name: deploy, ssh_keys: [], sudo: false}
+  services: [nginx, docker]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

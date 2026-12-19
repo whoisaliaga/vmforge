@@ -1,0 +1,11 @@
+prompt: "Instala PostgreSQL en un servidor Ubuntu con el usuario dba. El servicio PostgreSQL debe estar activo y el firewall debe permitir únicamente SSH."
+spec:
+  name: db-postgresql
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [postgresql]
+  users:
+  - {name: dba, ssh_keys: [], sudo: false}
+  services: [postgresql]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

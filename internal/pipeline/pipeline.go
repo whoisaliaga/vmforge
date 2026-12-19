@@ -22,11 +22,15 @@ import (
 
 // Result identifies the artifacts and verification verdict produced by RunBuild.
 type Result struct {
-	ImagePath    string
-	ManifestPath string
-	Checks       []verify.Check
-	Verified     bool
-	Manifest     manifest.Manifest
+	ImagePath               string
+	ManifestPath            string
+	Checks                  []verify.Check
+	Verified                bool
+	Attempts                int
+	PolicyViolationsBlocked int
+	TokensIn                int64
+	TokensOut               int64
+	Manifest                manifest.Manifest
 }
 
 // RunBuild builds, boots, verifies, flattens, and records a standalone image.

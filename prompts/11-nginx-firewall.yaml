@@ -1,0 +1,11 @@
+prompt: "Configura Nginx en Ubuntu con el usuario webadmin, sudo y la clave SSH ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f. El firewall debe permitir únicamente TCP 22 y TCP 80."
+spec:
+  name: web-firewall
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 15}
+  packages: [nginx, ufw]
+  users:
+  - {name: webadmin, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: true}
+  services: [nginx]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

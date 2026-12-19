@@ -1,0 +1,11 @@
+prompt: "Crea un servidor web Ubuntu con Nginx, curl, git y UFW. El usuario webmaster debe tener sudo y la clave ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f; abre solo TCP 22 y TCP 80."
+spec:
+  name: web-completo
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 25}
+  packages: [nginx, curl, git, ufw]
+  users:
+  - {name: webmaster, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: true}
+  services: [nginx]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

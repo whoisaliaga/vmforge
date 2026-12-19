@@ -1,0 +1,11 @@
+prompt: "Instala Redis Server en Ubuntu con el usuario cacheadmin y sudo. Deja redis-server activo y permite solamente conexiones SSH entrantes."
+spec:
+  name: db-redis
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [redis-server]
+  users:
+  - {name: cacheadmin, ssh_keys: [], sudo: true}
+  services: [redis-server]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

@@ -35,10 +35,27 @@ func DryValidate(input spec.VMSpec) []llm.FeedbackItem {
 // Verification failures return the last non-verified Result without an error;
 // generation, validation-exhaustion, manifest, and operational build failures
 // return an error.
-func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, opts Options) (Result, error) {
+func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, opts Options) (result Result, returnErr error) {
 	if generator == nil {
 		return Result{}, fmt.Errorf("spec generator is required")
 	}
+	attempts := 0
+	policyViolationsBlocked := 0
+	var usageBefore llm.TokenUsage
+	usageReporter, reportsUsage := generator.(llm.UsageReporter)
+	if reportsUsage {
+		usageBefore = usageReporter.Usage()
+	}
+	defer func() {
+		result.Attempts = attempts
+		result.PolicyViolationsBlocked = policyViolationsBlocked
+		if reportsUsage {
+			usageAfter := usageReporter.Usage()
+			result.TokensIn = usageAfter.TokensIn - usageBefore.TokensIn
+			result.TokensOut = usageAfter.TokensOut - usageBefore.TokensOut
+		}
+	}()
+
 	build := opts.Build
 	if build == nil {
 		build = RunBuild
@@ -53,11 +70,17 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 	var lastResult Result
 	hasBuild := false
 	for attempt := 1; attempt <= maxPromptAttempts; attempt++ {
+		attempts = attempt
 		generated, err := generator.Generate(ctx, prompt, feedback)
 		if err != nil {
 			return lastResult, fmt.Errorf("generate VM spec on attempt %d: %w", attempt, err)
 		}
 		if failures := DryValidate(generated); len(failures) > 0 {
+			for _, failure := range failures {
+				if failure.Class == llm.FailurePolicy {
+					policyViolationsBlocked++
+				}
+			}
 			feedback = failures
 			if attempt == maxPromptAttempts {
 				return lastResult, fmt.Errorf("prompt did not produce a valid VM spec after %d attempts", maxPromptAttempts)

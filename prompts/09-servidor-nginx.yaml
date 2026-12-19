@@ -1,0 +1,11 @@
+prompt: "Crea un servidor web Ubuntu con Nginx activo y el usuario deploy. Permite TCP 22 y TCP 80, con denegación entrante por defecto."
+spec:
+  name: web-nginx
+  base: ubuntu-24.04
+  resources: {cpus: 1, memory_mb: 1024, disk_gb: 12}
+  packages: [nginx]
+  users:
+  - {name: deploy, ssh_keys: [], sudo: false}
+  services: [nginx]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

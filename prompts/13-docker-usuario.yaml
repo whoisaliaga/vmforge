@@ -1,0 +1,11 @@
+prompt: "Prepara un host Docker Ubuntu con el usuario developer y permisos sudo. Docker debe quedar activo, la red usar DHCP y el firewall permitir solo SSH."
+spec:
+  name: docker-developer
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [docker.io]
+  users:
+  - {name: developer, ssh_keys: [], sudo: true}
+  services: [docker]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

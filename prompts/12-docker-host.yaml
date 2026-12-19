@@ -1,0 +1,11 @@
+prompt: "Crea un host Docker sobre Ubuntu con docker.io instalado, el servicio Docker activo y el usuario deploy. Permite solamente SSH entrante."
+spec:
+  name: docker-host
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [docker.io]
+  users:
+  - {name: deploy, ssh_keys: [], sudo: false}
+  services: [docker]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

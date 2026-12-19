@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -186,6 +187,16 @@ func (vm *VM) Dial(ctx context.Context) (*ssh.Client, error) {
 
 // Run executes a command over the VM's SSH connection and returns stdout.
 func (vm *VM) Run(ctx context.Context, command string) (string, error) {
+	return vm.run(ctx, command, nil)
+}
+
+// RunStdin executes a command with stdin over the VM's SSH connection. Closing
+// the context closes the session, which bounds scripts that stop responding.
+func (vm *VM) RunStdin(ctx context.Context, command string, stdin io.Reader) (string, error) {
+	return vm.run(ctx, command, stdin)
+}
+
+func (vm *VM) run(ctx context.Context, command string, stdin io.Reader) (string, error) {
 	client, err := vm.Dial(ctx)
 	if err != nil {
 		return "", err
@@ -202,6 +213,7 @@ func (vm *VM) Run(ctx context.Context, command string) (string, error) {
 	var stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
+	session.Stdin = stdin
 	if err := session.Run(command); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return stdout.String(), fmt.Errorf("run SSH command: %w", ctxErr)

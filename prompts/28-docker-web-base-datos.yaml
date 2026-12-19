@@ -1,0 +1,12 @@
+prompt: "Configura Ubuntu con Docker, Nginx y PostgreSQL activos. Crea appadmin con sudo y la clave ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f, más readonly sin sudo. Permite solo SSH y HTTP."
+spec:
+  name: stack-app
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 45}
+  packages: [docker.io, nginx, postgresql]
+  users:
+  - {name: appadmin, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: true}
+  - {name: readonly, ssh_keys: [], sudo: false}
+  services: [docker, nginx, postgresql]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

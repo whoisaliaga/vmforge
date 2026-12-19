@@ -1,0 +1,11 @@
+prompt: "Instala Docker y PostgreSQL en Ubuntu, deja ambos servicios activos y crea el usuario dataeng. Permite solamente SSH y usa DHCP."
+spec:
+  name: stack-docker-postgresql
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 30}
+  packages: [docker.io, postgresql]
+  users:
+  - {name: dataeng, ssh_keys: [], sudo: false}
+  services: [docker, postgresql]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

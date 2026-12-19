@@ -1,0 +1,13 @@
+prompt: "Crea el stack Ubuntu más completo: Docker, Nginx, PostgreSQL, Redis y cron activos, con curl, git y htop. Configura admin con sudo y la clave ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f, developer y auditor sin sudo. Permite únicamente TCP 22 y TCP 80 y usa DHCP."
+spec:
+  name: stack-maximo
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 50}
+  packages: [docker.io, nginx, postgresql, redis-server, cron, curl, git, htop]
+  users:
+  - {name: admin, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: true}
+  - {name: developer, ssh_keys: [], sudo: false}
+  - {name: auditor, ssh_keys: [], sudo: false}
+  services: [docker, nginx, postgresql, redis-server, cron]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

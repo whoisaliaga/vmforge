@@ -1,0 +1,13 @@
+prompt: "Crea una puerta de acceso Ubuntu con las cuentas deploy, auditor y soporte, todas sin sudo y con la clave ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f. OpenSSH debe estar activo y solo se permite TCP 22."
+spec:
+  name: base-multiusuario
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [openssh-server]
+  users:
+  - {name: deploy, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: false}
+  - {name: auditor, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: false}
+  - {name: soporte, ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"], sudo: false}
+  services: [ssh]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

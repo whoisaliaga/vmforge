@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -35,6 +36,9 @@ type messageCreator interface {
 type Claude struct {
 	messages messageCreator
 	model    anthropic.Model
+
+	usageMu sync.Mutex
+	usage   TokenUsage
 }
 
 // NewClaude constructs a Claude generator without making a network request.
@@ -72,6 +76,7 @@ func (c *Claude) Generate(ctx context.Context, prompt string, feedback []Feedbac
 	if message == nil {
 		return spec.VMSpec{}, fmt.Errorf("Claude returned an empty response")
 	}
+	c.recordUsage(message.Usage)
 	for _, block := range message.Content {
 		if block.Type != "tool_use" || block.Name != submitVMSpecTool {
 			continue

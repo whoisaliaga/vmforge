@@ -1,0 +1,11 @@
+prompt: "Instala cron, rsyslog y fail2ban en Ubuntu con los tres servicios activos. Añade el usuario security con sudo y permite solamente SSH entrante."
+spec:
+  name: base-servicios
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [cron, rsyslog, fail2ban]
+  users:
+  - {name: security, ssh_keys: [], sudo: true}
+  services: [cron, rsyslog, fail2ban]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

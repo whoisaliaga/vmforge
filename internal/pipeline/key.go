@@ -14,10 +14,23 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-type buildKey struct {
+// BuildKey contains an ephemeral SSH key pair used by build and evaluation VMs.
+type BuildKey struct {
 	PrivateKeyPath string
 	PublicKey      string
 	Fingerprint    string
+}
+
+type buildKey = BuildKey
+
+// GenerateBuildKey creates an ephemeral ed25519 key pair in workDir.
+func GenerateBuildKey(workDir string) (BuildKey, error) {
+	return generateBuildKey(workDir)
+}
+
+// NewInstanceID returns a random NoCloud instance identifier.
+func NewInstanceID() (string, error) {
+	return newInstanceID()
 }
 
 func generateBuildKey(workDir string) (buildKey, error) {

@@ -1,0 +1,11 @@
+prompt: "Instala Nginx y curl en Ubuntu, crea el usuario webuser sin sudo y deja Nginx activo. Abre solamente SSH y HTTP."
+spec:
+  name: web-usuario
+  base: ubuntu-24.04
+  resources: {cpus: 1, memory_mb: 1024, disk_gb: 12}
+  packages: [nginx, curl]
+  users:
+  - {name: webuser, ssh_keys: [], sudo: false}
+  services: [nginx]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

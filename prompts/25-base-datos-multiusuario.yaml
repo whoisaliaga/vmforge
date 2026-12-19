@@ -1,0 +1,12 @@
+prompt: "Instala PostgreSQL y MariaDB en Ubuntu con ambos servicios activos. Crea dba con sudo y analyst sin sudo; permite solamente SSH y configura DHCP."
+spec:
+  name: db-multiusuario
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 40}
+  packages: [postgresql, mariadb-server]
+  users:
+  - {name: dba, ssh_keys: [], sudo: true}
+  - {name: analyst, ssh_keys: [], sudo: false}
+  services: [postgresql, mariadb]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

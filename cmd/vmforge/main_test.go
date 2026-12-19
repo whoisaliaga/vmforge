@@ -232,10 +232,10 @@ func TestPrintBuildSummaryPreservesBuildFromOutput(t *testing.T) {
 	}
 }
 
-func TestEvalCommandReturnsNotImplemented(t *testing.T) {
+func TestEvalCommandRequiresSuite(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	gotCode := run([]string{"eval", "--suite", "prompts/"}, &stdout, &stderr)
-	if gotCode != 1 || stdout.String() != "" || stderr.String() != "eval: not implemented\n" {
-		t.Fatalf("run(eval) = code %d, stdout %q, stderr %q", gotCode, stdout.String(), stderr.String())
+	gotCode := run([]string{"eval"}, &stdout, &stderr)
+	if gotCode != 1 || stdout.String() != "" || !strings.Contains(stderr.String(), "suite") {
+		t.Fatalf("run(eval without suite) = code %d, stdout %q, stderr %q", gotCode, stdout.String(), stderr.String())
 	}
 }

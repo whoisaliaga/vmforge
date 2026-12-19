@@ -1,0 +1,11 @@
+prompt: "Crea un servidor de base de datos Ubuntu con MariaDB activo, el usuario dba sin sudo, red DHCP y acceso entrante limitado a SSH."
+spec:
+  name: db-mariadb
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [mariadb-server]
+  users:
+  - {name: dba, ssh_keys: [], sudo: false}
+  services: [mariadb]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

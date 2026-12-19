@@ -1,0 +1,11 @@
+prompt: "Prepara un servidor Ubuntu con una cuenta operador sin privilegios sudo, red DHCP y acceso SSH mediante firewall restrictivo."
+spec:
+  name: base-operador
+  base: ubuntu-24.04
+  resources: {cpus: 1, memory_mb: 1024, disk_gb: 10}
+  packages: []
+  users:
+  - {name: operador, ssh_keys: [], sudo: false}
+  services: []
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

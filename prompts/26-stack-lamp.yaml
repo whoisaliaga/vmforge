@@ -1,0 +1,11 @@
+prompt: "Crea un stack LAMP en Ubuntu con Apache2, MariaDB y PHP CLI. Deja Apache y MariaDB activos, crea el usuario lampadmin con sudo y abre solo SSH y HTTP."
+spec:
+  name: stack-lamp
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 40}
+  packages: [apache2, mariadb-server, php-cli]
+  users:
+  - {name: lampadmin, ssh_keys: [], sudo: true}
+  services: [apache2, mariadb]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

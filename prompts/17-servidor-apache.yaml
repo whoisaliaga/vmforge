@@ -1,0 +1,11 @@
+prompt: "Configura un servidor Ubuntu con Apache2 activo y el usuario webmaster. Abre TCP 22 y TCP 80, instala curl y deniega los demás puertos."
+spec:
+  name: web-apache
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 20}
+  packages: [apache2, curl]
+  users:
+  - {name: webmaster, ssh_keys: [], sudo: false}
+  services: [apache2]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

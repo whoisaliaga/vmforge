@@ -1,0 +1,13 @@
+prompt: "Prepara una infraestructura Ubuntu con Docker, Nginx, PostgreSQL, fail2ban, curl, git y htop. Crea admin con sudo, deploy y auditor sin sudo; abre solo TCP 22 y TCP 80."
+spec:
+  name: infra-completa
+  base: ubuntu-24.04
+  resources: {cpus: 4, memory_mb: 4096, disk_gb: 50}
+  packages: [docker.io, nginx, postgresql, fail2ban, curl, git, htop]
+  users:
+  - {name: admin, ssh_keys: [], sudo: true}
+  - {name: deploy, ssh_keys: [], sudo: false}
+  - {name: auditor, ssh_keys: [], sudo: false}
+  services: [docker, nginx, postgresql, fail2ban]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

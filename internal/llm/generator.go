@@ -38,6 +38,23 @@ type SpecGenerator interface {
 	Generate(ctx context.Context, prompt string, feedback []FeedbackItem) (spec.VMSpec, error)
 }
 
+// ScriptGenerator translates a natural-language request directly into a bash
+// script. It does not execute the script or perform verification.
+type ScriptGenerator interface {
+	GenerateScript(ctx context.Context, prompt string) (string, error)
+}
+
+// TokenUsage contains the billable token totals reported by a generator.
+type TokenUsage struct {
+	TokensIn  int64 `json:"tokens_in"`
+	TokensOut int64 `json:"tokens_out"`
+}
+
+// UsageReporter is implemented by generators that expose cumulative API usage.
+type UsageReporter interface {
+	Usage() TokenUsage
+}
+
 // ModelIdentifier is implemented by generators that expose their resolved model.
 type ModelIdentifier interface {
 	Model() string

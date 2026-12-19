@@ -1,0 +1,11 @@
+prompt: "Crea un servidor Ubuntu con el usuario deploy e instala las herramientas curl y htop. Permite SSH y deniega el resto del tráfico entrante."
+spec:
+  name: base-herramientas
+  base: ubuntu-24.04
+  resources: {cpus: 1, memory_mb: 1024, disk_gb: 10}
+  packages: [curl, htop]
+  users:
+  - {name: deploy, ssh_keys: [], sudo: false}
+  services: []
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

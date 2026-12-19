@@ -8,6 +8,12 @@ import (
 	"github.com/judainho/vmforge/internal/spec"
 )
 
+// ComputeHostForwards allocates localhost forwards for every declared port and
+// the unused ephemeral port required by the default-deny probe.
+func ComputeHostForwards(input spec.VMSpec) ([]string, map[int]int, error) {
+	return computeHostForwards(input)
+}
+
 func computeHostForwards(input spec.VMSpec) ([]string, map[int]int, error) {
 	rules := input.Firewall.Allow
 	forwards := make([]string, 0, len(rules)+1)

@@ -1,0 +1,11 @@
+prompt: "Crea un servidor Ubuntu 24.04 mínimo con un usuario llamado deploy, acceso SSH y firewall denegado por defecto."
+spec:
+  name: base-minima
+  base: ubuntu-24.04
+  resources: {cpus: 1, memory_mb: 1024, disk_gb: 10}
+  packages: []
+  users:
+  - {name: deploy, ssh_keys: [], sudo: false}
+  services: []
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

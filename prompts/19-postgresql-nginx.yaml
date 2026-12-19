@@ -1,0 +1,11 @@
+prompt: "Prepara Ubuntu con Nginx y PostgreSQL activos. Crea el usuario appadmin con sudo y permite únicamente TCP 22 y TCP 80 desde el exterior."
+spec:
+  name: stack-web-postgresql
+  base: ubuntu-24.04
+  resources: {cpus: 2, memory_mb: 2048, disk_gb: 25}
+  packages: [nginx, postgresql]
+  users:
+  - {name: appadmin, ssh_keys: [], sudo: true}
+  services: [nginx, postgresql]
+  firewall: {default: deny, allow: [{port: 22, proto: tcp}, {port: 80, proto: tcp}]}
+  network: {interfaces: [{name: eth0, mode: dhcp}]}

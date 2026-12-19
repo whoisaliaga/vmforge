@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/judainho/vmforge/internal/eval"
 	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/pipeline"
@@ -22,6 +24,7 @@ var (
 )
 
 type generatorFactory func(model string) (llm.SpecGenerator, error)
+type evaluationRunner func(context.Context, []eval.Prompt, ...eval.Arm) (eval.Report, error)
 
 func newRootCommand() *cobra.Command {
 	return newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
@@ -30,6 +33,10 @@ func newRootCommand() *cobra.Command {
 }
 
 func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
+	return newRootCommandWithEvaluation(newGenerator, eval.RunSuite)
+}
+
+func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evaluationRunner) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "vmforge",
 		Short:         "Build and verify declarative VM images",
@@ -135,13 +142,39 @@ func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
 			return nil
 		},
 	}
-	eval := &cobra.Command{
-		Use:   "eval",
-		Short: "Run the evaluation suite",
+	evalCommand := &cobra.Command{
+		Use:   "eval --suite prompts/",
+		Short: "Run the evaluation suite and compare both arms",
 		Args:  cobra.NoArgs,
-		RunE:  notImplemented,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			suitePath, _ := cmd.Flags().GetString("suite")
+			suite, err := eval.LoadSuite(suitePath)
+			if err != nil {
+				return err
+			}
+			model, _ := cmd.Flags().GetString("model")
+			generator, err := newGenerator(model)
+			if err != nil {
+				return err
+			}
+			scriptGenerator, ok := generator.(llm.ScriptGenerator)
+			if !ok {
+				return fmt.Errorf("configured Claude generator does not support direct script generation")
+			}
+			report, err := runSuite(cmd.Context(), suite,
+				eval.NewVMForgeArm(generator, pipeline.Options{}),
+				eval.NewBaselineArm(scriptGenerator, pipeline.Options{}),
+			)
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), eval.RenderTable(report))
+			return nil
+		},
 	}
-	eval.Flags().String("suite", "", "directory containing evaluation prompts")
+	evalCommand.Flags().String("suite", "", "directory containing evaluation prompts")
+	evalCommand.Flags().String("model", "", "Claude model for both evaluation arms (or VMFORGE_MODEL)")
+	_ = evalCommand.MarkFlagRequired("suite")
 	manifestCommand := &cobra.Command{
 		Use:   "manifest <image>",
 		Short: "Print the audit report for a VM image",
@@ -160,7 +193,7 @@ func newRootCommandWithGenerator(newGenerator generatorFactory) *cobra.Command {
 		},
 	}
 
-	root.AddCommand(validate, build, generateSpec, verifyCommand, eval, manifestCommand)
+	root.AddCommand(validate, build, generateSpec, verifyCommand, evalCommand, manifestCommand)
 	return root
 }
 
