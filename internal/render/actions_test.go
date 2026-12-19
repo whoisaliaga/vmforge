@@ -408,6 +408,23 @@ func TestFromRoleParamsNeverReachActions(t *testing.T) {
 	}
 }
 
+func TestUnitRegexRejectsLeadingPunctuation(t *testing.T) {
+	python := requirePython(t)
+	interpreterPath := writeEmbeddedInterpreter(t)
+	for _, unit := range []string{"-x.service", "--now.service", ".hidden.service", "_private.service", "@template.service"} {
+		document := render.ActionsDocument{Actions: []render.Action{
+			render.SystemdEnable{Do: "systemd_enable", Unit: unit},
+		}}
+		if err := render.ValidateActions(document); err == nil {
+			t.Errorf("Go accepted systemd unit %q with a non-alphanumeric first character", unit)
+		}
+		status, output := validateJSONWithPython(t, python, interpreterPath, marshalDocument(t, document))
+		if status != 1 {
+			t.Errorf("Python accepted systemd unit %q: status=%d output=%s", unit, status, output)
+		}
+	}
+}
+
 func TestActionURLValidationMatchesPython(t *testing.T) {
 	python := requirePython(t)
 	interpreterPath := writeEmbeddedInterpreter(t)

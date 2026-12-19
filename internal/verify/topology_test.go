@@ -181,6 +181,16 @@ func TestEvaluateTopologyRejectsInvalidInputBeforeAnyCommand(t *testing.T) {
 			wantError: "unit",
 		},
 		{
+			name:      "systemd unit with leading hyphen",
+			role:      roleWithChecks("web", catalog.Check{Kind: "systemd_active", Unit: "-x.service"}),
+			wantError: "unit",
+		},
+		{
+			name:      "systemd unit with leading dashes injection",
+			role:      roleWithChecks("web", catalog.Check{Kind: "systemd_active", Unit: "--now.service"}),
+			wantError: "unit",
+		},
+		{
 			name:      "invalid http path",
 			role:      roleWithChecks("web", catalog.Check{Kind: "http_get", Port: 9100, Path: "/health x", Expect: []int{200}}),
 			wantError: "path",

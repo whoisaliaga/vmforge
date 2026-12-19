@@ -24,10 +24,13 @@ type NIC struct {
 }
 
 // Options contains build-time values that are not part of the VM specification.
+// Role optionally supplies the artifacts compiled from a catalog role; they are
+// merged into the node seed (packages, template files, typed actions).
 type Options struct {
 	BuildPublicKey string
 	InstanceID     string
 	ExtraNICs      []NIC
+	Role           *RoleArtifacts
 }
 
 // Seed contains the cloud-init NoCloud seed file contents.
@@ -128,9 +131,12 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 	for _, rule := range input.Firewall.Allow {
 		firewallRules = append(firewallRules, FirewallRule{Port: rule.Port, Proto: rule.Proto})
 	}
-	actionsDocument := ActionsDocument{Actions: []Action{
-		FirewallApply{Do: "firewall_apply", Default: input.Firewall.Default, Allow: firewallRules},
-	}}
+	actions := make([]Action, 0, 1)
+	if opts.Role != nil {
+		actions = append(actions, opts.Role.Actions...)
+	}
+	actions = append(actions, FirewallApply{Do: "firewall_apply", Default: input.Firewall.Default, Allow: firewallRules})
+	actionsDocument := ActionsDocument{Actions: actions}
 	if err := actionsDocument.Validate(); err != nil {
 		return Seed{}, fmt.Errorf("render actions: %w", err)
 	}
@@ -150,13 +156,23 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 			Content:     string(actionsJSON),
 		},
 	}
+	if opts.Role != nil {
+		for _, file := range opts.Role.Files {
+			writeFiles = append(writeFiles, writeFile{
+				Path:        file.Path,
+				Permissions: file.Mode,
+				Content:     string(file.Content),
+			})
+		}
+	}
 	runCmd := [][]string{{ActionsInterpreterPath, ActionsDocumentPath}}
 
+	packages := mergePackages(input.Packages, opts.Role)
 	encodedUserData, err := yaml.Marshal(userData{
 		Hostname:        input.Name,
 		DisableRoot:     true,
 		SSHPasswordAuth: false,
-		Packages:        append([]string(nil), input.Packages...),
+		Packages:        packages,
 		Users:           users,
 		WriteFiles:      writeFiles,
 		RunCmd:          runCmd,
@@ -209,6 +225,25 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		return Seed{}, fmt.Errorf("render network-config: %w", err)
 	}
 	return seed, nil
+}
+
+func mergePackages(specPackages []string, role *RoleArtifacts) []string {
+	var merged []string
+	seen := make(map[string]struct{}, len(specPackages))
+	appendUnique := func(packages []string) {
+		for _, name := range packages {
+			if _, exists := seen[name]; exists {
+				continue
+			}
+			seen[name] = struct{}{}
+			merged = append(merged, name)
+		}
+	}
+	appendUnique(specPackages)
+	if role != nil {
+		appendUnique(role.Packages)
+	}
+	return merged
 }
 
 func validateExtraNICs(input spec.VMSpec, nics []NIC) error {

@@ -22,7 +22,7 @@ import urllib.request
 STATE = "/var/lib/vmforge"
 RE_PATH = re.compile(r"^/[A-Za-z0-9._/+-]{1,200}$")
 RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
-RE_UNIT = re.compile(r"^[a-z0-9@._-]{1,100}\.service$")
+RE_UNIT = re.compile(r"^[a-z0-9][a-z0-9@._-]{0,99}\.service$")
 ALLOWED_HOSTS = frozenset({"github.com"})  # defence in depth; integrity comes from the sha256 pin
 
 # action name -> (allowed fields, required fields)

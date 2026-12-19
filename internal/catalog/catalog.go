@@ -30,7 +30,7 @@ var (
 	roleNamePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
 	packagePattern    = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
 	destPattern       = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
-	unitPattern       = regexp.MustCompile(`^[a-z0-9@._-]{1,100}\.service$`)
+	unitPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
 	userNamePattern   = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$`)
 	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitPattern     = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -886,7 +886,7 @@ func validateDest(field, dest string, add func(string, string)) {
 
 func validateUnit(field, unit string, add func(string, string)) {
 	if !unitPattern.MatchString(unit) {
-		add(field, `must match ^[a-z0-9@._-]{1,100}\.service$`)
+		add(field, `must match ^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
 	}
 }
 

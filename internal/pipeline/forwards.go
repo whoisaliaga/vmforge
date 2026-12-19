@@ -15,10 +15,21 @@ func ComputeHostForwards(input spec.VMSpec) ([]string, map[int]int, error) {
 }
 
 func computeHostForwards(input spec.VMSpec) ([]string, map[int]int, error) {
+	return computeHostForwardsWithUsed(input, nil)
+}
+
+// computeHostForwardsWithUsed allocates forwards for one node while avoiding
+// host ports already present in sharedUsed when provided. The shared map is
+// updated with every allocated host port under both protocols so sibling nodes
+// in a topology never claim the same localhost port.
+func computeHostForwardsWithUsed(input spec.VMSpec, sharedUsed map[string]struct{}) ([]string, map[int]int, error) {
 	rules := input.Firewall.Allow
 	forwards := make([]string, 0, len(rules)+1)
 	hostForwards := make(map[int]int, len(rules)+1)
-	usedHostPorts := make(map[string]struct{}, len(rules)+1)
+	usedHostPorts := sharedUsed
+	if usedHostPorts == nil {
+		usedHostPorts = make(map[string]struct{}, len(rules)+1)
+	}
 	declaredGuestPorts := make(map[int]struct{}, len(rules))
 
 	for _, rule := range rules {
@@ -53,6 +64,15 @@ func computeHostForwards(input spec.VMSpec) ([]string, map[int]int, error) {
 	hostForwards[denyPort] = hostPort
 	forwards = append(forwards, formatHostForward("tcp", hostPort, denyPort))
 	return forwards, hostForwards, nil
+}
+
+// reserveForwardPorts records every host port allocated for a node under both
+// protocols in the shared map used while preparing sibling topology nodes.
+func reserveForwardPorts(used map[string]struct{}, hostForwards map[int]int) {
+	for _, hostPort := range hostForwards {
+		used["tcp/"+strconv.Itoa(hostPort)] = struct{}{}
+		used["udp/"+strconv.Itoa(hostPort)] = struct{}{}
+	}
 }
 
 func allocateHostPort(proto string, used map[string]struct{}) (int, error) {

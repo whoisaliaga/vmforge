@@ -8,8 +8,10 @@ import (
 	"github.com/judainho/vmforge/internal/render"
 )
 
-// TestRenderV1ByteIdentical pins the exact v1 seed output so multi-NIC support
-// cannot change the bytes rendered when ExtraNICs is empty.
+// TestRenderV1ByteIdentical pins the exact v1 seed output so multi-NIC and role
+// support cannot change the bytes rendered when ExtraNICs and Role are empty.
+// The user-data hash includes the embedded actions interpreter, whose unit regex
+// was hardened in V8b to reject leading punctuation.
 func TestRenderV1ByteIdentical(t *testing.T) {
 	seed, err := render.Render(validVMSpec(), validOptions())
 	if err != nil {
@@ -20,7 +22,7 @@ func TestRenderV1ByteIdentical(t *testing.T) {
 		return hex.EncodeToString(hash[:])
 	}
 	want := map[string]string{
-		"user-data":      "345a7dc334c810e5b455b3e2ae7bf94ce660e0dd22e97af716c2f8ed10fe0009",
+		"user-data":      "3facac4b2c34b1c52de46bfbb8e18ed40be1c066fe2796226091884a16214276",
 		"meta-data":      "de18c1eb0897052aca3fb954b0d9c7d8414bc1106ea292cd7d754db3be381e35",
 		"network-config": "5af4876bcfd85e0ad3be9f4427a663c8e31dce0e3dbb5be23d2533553a2f6efb",
 	}

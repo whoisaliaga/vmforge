@@ -35,7 +35,7 @@ const (
 var (
 	actionPathPattern   = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
 	actionSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	actionUnitPattern   = regexp.MustCompile(`^[a-z0-9@._-]{1,100}\.service$`)
+	actionUnitPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
 	templateIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	allowedActionHosts  = map[string]struct{}{"github.com": {}}
 )
@@ -211,7 +211,7 @@ func validateActionPath(path string) error {
 
 func validateActionUnit(unit string) error {
 	if !actionUnitPattern.MatchString(unit) {
-		return fmt.Errorf("unit: must match ^[a-z0-9@._-]{1,100}\\.service$")
+		return fmt.Errorf("unit: must match ^[a-z0-9][a-z0-9@._-]{0,99}\\.service$")
 	}
 	return nil
 }

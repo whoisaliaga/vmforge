@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -16,11 +17,19 @@ import (
 )
 
 var (
-	roleUnitPattern     = regexp.MustCompile(`^[a-z0-9@._-]{1,100}\.service$`)
+	roleUnitPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
 	roleHTTPPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~/%+-]*$`)
 	roleFilePathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
 	roleSHA256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	nodeNICNamePattern  = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}$`)
 )
+
+// NICExpect declares one topology NIC of a node and the static CIDR address it
+// must hold.
+type NICExpect struct {
+	Name    string
+	Address string
+}
 
 // NodeInput is one expanded node presented to topology verification. Spec is
 // the node's effective VMSpec and Role is its resolved role; Role may be the
@@ -29,6 +38,7 @@ type NodeInput struct {
 	Name string
 	Spec spec.VMSpec
 	Role catalog.ResolvedRole
+	NICs []NICExpect
 }
 
 // EvaluateTopology observes every node with its own Prober and evaluates the
@@ -52,14 +62,14 @@ func EvaluateTopology(ctx context.Context, nodes []NodeInput, probers map[string
 		}
 		checks = append(checks, nodeChecks...)
 
-		if node.Role.Role.Role == "" {
-			continue
+		if node.Role.Role.Role != "" {
+			roleChecks, err := evaluateRoleChecks(ctx, node, obs, prober)
+			if err != nil {
+				return nil, err
+			}
+			checks = append(checks, roleChecks...)
 		}
-		roleChecks, err := evaluateRoleChecks(ctx, node, obs, prober)
-		if err != nil {
-			return nil, err
-		}
-		checks = append(checks, roleChecks...)
+		checks = append(checks, evaluateNICChecks(node, obs)...)
 	}
 
 	reachChecks, err := evaluateReachChecks(ctx, links, probers)
@@ -82,6 +92,9 @@ func validateTopologyInput(nodes []NodeInput, probers map[string]Prober, links [
 		if !ok || prober == nil {
 			return fmt.Errorf("node %q: prober is missing", node.Name)
 		}
+		if err := validateNodeNICs(node); err != nil {
+			return err
+		}
 		role := node.Role.Role
 		if role.Role == "" {
 			continue
@@ -100,12 +113,57 @@ func validateTopologyInput(nodes []NodeInput, probers map[string]Prober, links [
 	return nil
 }
 
+func validateNodeNICs(node NodeInput) error {
+	seen := make(map[string]struct{}, len(node.NICs))
+	for i, nic := range node.NICs {
+		prefix := fmt.Sprintf("node %q NICs[%d]", node.Name, i)
+		if !nodeNICNamePattern.MatchString(nic.Name) {
+			return fmt.Errorf("%s: name %q must match ^[a-z][a-z0-9]{0,14}$", prefix, nic.Name)
+		}
+		if _, exists := seen[nic.Name]; exists {
+			return fmt.Errorf("%s: name %q must not be duplicated", prefix, nic.Name)
+		}
+		seen[nic.Name] = struct{}{}
+		ip, network, err := net.ParseCIDR(nic.Address)
+		if err != nil || ip.To4() == nil || network == nil || strings.Contains(nic.Address, ":") {
+			return fmt.Errorf("%s: address %q must be an IPv4 CIDR", prefix, nic.Address)
+		}
+	}
+	return nil
+}
+
+func evaluateNICChecks(node NodeInput, obs Observed) []Check {
+	checks := make([]Check, 0, len(node.NICs))
+	for _, nic := range node.NICs {
+		state := obs.Interfaces[nic.Name]
+		present := state.Exists || len(state.Addresses) > 0
+		addresses := append([]string(nil), state.Addresses...)
+		sort.Strings(addresses)
+		observed := "interface does not exist"
+		if present {
+			if len(addresses) == 0 {
+				observed = "no addresses"
+			} else {
+				observed = strings.Join(addresses, ", ")
+			}
+		}
+		checks = append(checks, Check{
+			ID:       node.Name + "/net." + nic.Name + ".addr",
+			Kind:     "network",
+			Expected: fmt.Sprintf("interface %s exists with address %s", nic.Name, nic.Address),
+			Observed: observed,
+			Passed:   present && hasAddress(state.Addresses, nic.Address),
+		})
+	}
+	return checks
+}
+
 func validateRoleCheck(nodeName, roleName string, index int, check catalog.Check) error {
 	prefix := fmt.Sprintf("node %q role %q checks[%d]", nodeName, roleName, index)
 	switch check.Kind {
 	case "systemd_active":
 		if !roleUnitPattern.MatchString(check.Unit) {
-			return fmt.Errorf("%s: unit %q must match ^[a-z0-9@._-]{1,100}\\.service$", prefix, check.Unit)
+			return fmt.Errorf("%s: unit %q must match ^[a-z0-9][a-z0-9@._-]{0,99}\\.service$", prefix, check.Unit)
 		}
 	case "tcp_listen":
 		if check.Port < 1 || check.Port > 65535 {

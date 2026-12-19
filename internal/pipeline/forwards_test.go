@@ -64,6 +64,33 @@ func TestComputeHostForwardsSkipsDeclaredDenyPortAndSharesDualProtocolPort(t *te
 	}
 }
 
+func TestComputeHostForwardsWithUsedAcrossNodesDoesNotClash(t *testing.T) {
+	input := spec.VMSpec{Firewall: spec.Firewall{Allow: []spec.FirewallRule{
+		{Port: 22, Proto: "tcp"},
+		{Port: 9100, Proto: "tcp"},
+		{Port: 53, Proto: "udp"},
+	}}}
+	used := make(map[string]struct{})
+	allHostPorts := make(map[int]int)
+	for node := 0; node < 3; node++ {
+		forwards, hostForwards, err := computeHostForwardsWithUsed(input, used)
+		if err != nil {
+			t.Fatalf("node %d computeHostForwardsWithUsed() error = %v", node, err)
+		}
+		if len(forwards) != 4 || len(hostForwards) != 4 {
+			t.Fatalf("node %d forwards/map = %d/%d, want 4/4", node, len(forwards), len(hostForwards))
+		}
+		reserveForwardPorts(used, hostForwards)
+		for guestPort, hostPort := range hostForwards {
+			if previous, exists := allHostPorts[hostPort]; exists {
+				t.Errorf("node %d guest port %d reused host port %d already allocated to node %d", node, guestPort, hostPort, previous)
+				continue
+			}
+			allHostPorts[hostPort] = node
+		}
+	}
+}
+
 func TestComputeHostForwardsWithoutAllowRules(t *testing.T) {
 	forwards, hostForwards, err := computeHostForwards(spec.VMSpec{})
 	if err != nil {

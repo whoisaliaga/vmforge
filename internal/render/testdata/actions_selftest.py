@@ -123,6 +123,9 @@ def test_validation(module):
     assert_invalid(module, {"do": "systemd_enable", "unit": "../evil.service"}, "invalid unit")
     assert_invalid(module, {"do": "systemd_enable", "unit": "Bad.service"}, "invalid unit")
     assert_invalid(module, {"do": "systemd_enable", "unit": "node_exporter"}, "invalid unit")
+    assert_invalid(module, {"do": "systemd_enable", "unit": "-x.service"}, "invalid unit")
+    assert_invalid(module, {"do": "systemd_enable", "unit": "--now.service"}, "invalid unit")
+    assert_invalid(module, {"do": "systemd_enable", "unit": ".hidden.service"}, "invalid unit")
     assert_invalid(module, {"do": "systemd_enable", "unit": "node_exporter.service", "extra": 1}, "unknown field")
 
     firewall = {"do": "firewall_apply", "default": "deny", "allow": [{"port": 22, "proto": "tcp"}]}
