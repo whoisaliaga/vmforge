@@ -22,12 +22,19 @@ type Seed struct {
 }
 
 type userData struct {
-	Hostname        string   `yaml:"hostname"`
-	DisableRoot     bool     `yaml:"disable_root"`
-	SSHPasswordAuth bool     `yaml:"ssh_pwauth"`
-	Packages        []string `yaml:"packages,omitempty"`
-	Users           []user   `yaml:"users"`
-	RunCmd          []string `yaml:"runcmd"`
+	Hostname        string      `yaml:"hostname"`
+	DisableRoot     bool        `yaml:"disable_root"`
+	SSHPasswordAuth bool        `yaml:"ssh_pwauth"`
+	Packages        []string    `yaml:"packages,omitempty"`
+	Users           []user      `yaml:"users"`
+	WriteFiles      []writeFile `yaml:"write_files"`
+	RunCmd          [][]string  `yaml:"runcmd"`
+}
+
+type writeFile struct {
+	Path        string `yaml:"path"`
+	Permissions string `yaml:"permissions"`
+	Content     string `yaml:"content"`
 }
 
 type user struct {
@@ -98,15 +105,33 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		})
 	}
 
-	runCmd := []string{"ufw default allow incoming"}
-	if input.Firewall.Default == "deny" {
-		runCmd[0] = "ufw default deny incoming"
-	}
-	runCmd = append(runCmd, "ufw default allow outgoing")
+	firewallRules := make([]FirewallRule, 0, len(input.Firewall.Allow))
 	for _, rule := range input.Firewall.Allow {
-		runCmd = append(runCmd, fmt.Sprintf("ufw allow %d/%s", rule.Port, rule.Proto))
+		firewallRules = append(firewallRules, FirewallRule{Port: rule.Port, Proto: rule.Proto})
 	}
-	runCmd = append(runCmd, "ufw --force enable")
+	actionsDocument := ActionsDocument{Actions: []Action{
+		FirewallApply{Do: "firewall_apply", Default: input.Firewall.Default, Allow: firewallRules},
+	}}
+	if err := actionsDocument.Validate(); err != nil {
+		return Seed{}, fmt.Errorf("render actions: %w", err)
+	}
+	actionsJSON, err := encodeActionsDocument(actionsDocument)
+	if err != nil {
+		return Seed{}, fmt.Errorf("render actions: %w", err)
+	}
+	writeFiles := []writeFile{
+		{
+			Path:        ActionsInterpreterPath,
+			Permissions: actionsInterpreterMode,
+			Content:     string(InterpreterScript()),
+		},
+		{
+			Path:        ActionsDocumentPath,
+			Permissions: actionsDocumentMode,
+			Content:     string(actionsJSON),
+		},
+	}
+	runCmd := [][]string{{ActionsInterpreterPath, ActionsDocumentPath}}
 
 	encodedUserData, err := yaml.Marshal(userData{
 		Hostname:        input.Name,
@@ -114,6 +139,7 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		SSHPasswordAuth: false,
 		Packages:        append([]string(nil), input.Packages...),
 		Users:           users,
+		WriteFiles:      writeFiles,
 		RunCmd:          runCmd,
 	})
 	if err != nil {

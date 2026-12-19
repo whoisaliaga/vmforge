@@ -20,15 +20,19 @@ import (
 )
 
 const (
-	defaultQEMUBin     = "qemu-system-x86_64"
-	defaultKVMPath     = "/dev/kvm"
-	defaultWaitTimeout = 120 * time.Second
-	sshDialTimeout     = 5 * time.Second
-	readinessPollEvery = time.Second
-	stopGracePeriod    = 3 * time.Second
-	readinessCommand   = "test -f /var/lib/cloud/instance/boot-finished"
-	emulationWarning   = "KVM is unavailable; falling back to slow software emulation"
+	defaultQEMUBin          = "qemu-system-x86_64"
+	defaultKVMPath          = "/dev/kvm"
+	defaultWaitTimeout      = 120 * time.Second
+	sshDialTimeout          = 5 * time.Second
+	readinessPollEvery      = time.Second
+	stopGracePeriod         = 3 * time.Second
+	readinessCommand        = "test -f /var/lib/cloud/instance/boot-finished"
+	actionsReadinessCommand = `if test -f /var/lib/vmforge/actions.failed; then cat /var/lib/vmforge/actions.failed; exit 3; elif test -f /var/lib/cloud/instance/boot-finished && test -f /var/lib/vmforge/actions.ok; then exit 0; else exit 1; fi`
+	emulationWarning        = "KVM is unavailable; falling back to slow software emulation"
 )
+
+// ErrActionsFailed marks a VM whose actions interpreter failed closed.
+var ErrActionsFailed = errors.New("VM actions failed")
 
 // Options configures a headless QEMU VM and its SSH access.
 type Options struct {
@@ -44,6 +48,9 @@ type Options struct {
 	SerialLogPath     string
 	ExtraHostForwards []string
 	WaitTimeout       time.Duration
+	// RequireActionsMarker additionally requires /var/lib/vmforge/actions.ok
+	// and treats /var/lib/vmforge/actions.failed as a build error.
+	RequireActionsMarker bool
 }
 
 // VM owns a QEMU process and its reusable SSH client.
@@ -108,7 +115,13 @@ func Start(ctx context.Context, opts Options) (*VM, error) {
 }
 
 // WaitReady waits until cloud-init has written its boot-finished sentinel.
+// When RequireActionsMarker is set it also waits for the actions success marker
+// and fails immediately with the marker's reason if actions.failed exists.
 func (vm *VM) WaitReady(ctx context.Context) error {
+	return vm.waitReady(ctx, vm.Run)
+}
+
+func (vm *VM) waitReady(ctx context.Context, run func(context.Context, string) (string, error)) error {
 	timeout := vm.opts.WaitTimeout
 	if timeout <= 0 {
 		timeout = defaultWaitTimeout
@@ -116,12 +129,26 @@ func (vm *VM) WaitReady(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	command := readinessCommand
+	if vm.opts.RequireActionsMarker {
+		command = actionsReadinessCommand
+	}
+
 	ticker := time.NewTicker(readinessPollEvery)
 	defer ticker.Stop()
 	for {
-		_, lastErr := vm.Run(waitCtx, readinessCommand)
+		output, lastErr := run(waitCtx, command)
 		if lastErr == nil {
 			return nil
+		}
+		if vm.opts.RequireActionsMarker {
+			if status, ok := commandExitStatus(lastErr); ok && status == 3 {
+				reason := strings.TrimSpace(output)
+				if reason == "" {
+					reason = "actions.failed marker is present"
+				}
+				return fmt.Errorf("%w: %s", ErrActionsFailed, reason)
+			}
 		}
 		select {
 		case <-waitCtx.Done():
@@ -138,6 +165,14 @@ func (vm *VM) WaitReady(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+func commandExitStatus(err error) (int, bool) {
+	var statusErr interface{ ExitStatus() int }
+	if errors.As(err, &statusErr) {
+		return statusErr.ExitStatus(), true
+	}
+	return 0, false
 }
 
 // Dial returns the VM's SSH client, establishing it on the first call.

@@ -140,6 +140,8 @@ func (a *BaselineArm) runInVM(ctx context.Context, reference spec.VMSpec, script
 		SSHKeyPath:        key.PrivateKeyPath,
 		ExtraHostForwards: extraForwards,
 		SerialLogPath:     filepath.Join(workDir, "serial.log"),
+		// The hand-built baseline seed has no actions interpreter.
+		RequireActionsMarker: false,
 	})
 	if err != nil {
 		return false, nil, fmt.Errorf("start baseline VM: %w", err)

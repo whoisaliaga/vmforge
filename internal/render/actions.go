@@ -1,0 +1,339 @@
+package render
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"regexp"
+	"strings"
+	"text/template"
+
+	"github.com/judainho/vmforge/internal/catalog"
+)
+
+//go:embed vmforge-actions.py
+var actionsInterpreter []byte
+
+//go:embed templates
+var templateFiles embed.FS
+
+const (
+	// ActionsInterpreterPath is where the fixed actions interpreter is written.
+	ActionsInterpreterPath = "/usr/local/sbin/vmforge-actions"
+	// ActionsDocumentPath is where the typed actions data document is written.
+	ActionsDocumentPath = "/etc/vmforge/actions.json"
+
+	actionsInterpreterMode = "0755"
+	actionsDocumentMode    = "0644"
+	templateFileMode       = "0644"
+)
+
+var (
+	actionPathPattern   = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
+	actionSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	actionUnitPattern   = regexp.MustCompile(`^[a-z0-9@._-]{1,100}\.service$`)
+	templateIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	allowedActionHosts  = map[string]struct{}{"github.com": {}}
+)
+
+// Action is one typed runtime action executed by the embedded interpreter.
+type Action interface {
+	isAction()
+}
+
+// FetchArchive downloads, verifies, and extracts a pinned archive.
+type FetchArchive struct {
+	Do              string `json:"do"`
+	URL             string `json:"url"`
+	SHA256          string `json:"sha256"`
+	Dest            string `json:"dest"`
+	StripComponents int    `json:"strip_components"`
+}
+
+func (FetchArchive) isAction() {}
+
+// SystemdEnable reloads systemd and enables a unit now.
+type SystemdEnable struct {
+	Do   string `json:"do"`
+	Unit string `json:"unit"`
+}
+
+func (SystemdEnable) isAction() {}
+
+// FirewallRule permits one TCP or UDP port.
+type FirewallRule struct {
+	Port  int    `json:"port"`
+	Proto string `json:"proto"`
+}
+
+// FirewallApply applies a default incoming policy and allows a set of ports.
+type FirewallApply struct {
+	Do      string         `json:"do"`
+	Default string         `json:"default"`
+	Allow   []FirewallRule `json:"allow"`
+}
+
+func (FirewallApply) isAction() {}
+
+// MarshalJSON keeps an empty allow list encoded as [] instead of null.
+func (a FirewallApply) MarshalJSON() ([]byte, error) {
+	type firewallApply FirewallApply
+	normalized := firewallApply(a)
+	if normalized.Allow == nil {
+		normalized.Allow = []FirewallRule{}
+	}
+	return json.Marshal(normalized)
+}
+
+// ActionsDocument is the data document read by the actions interpreter.
+type ActionsDocument struct {
+	Actions []Action `json:"actions"`
+}
+
+// MarshalJSON keeps an empty actions list encoded as [] instead of null.
+func (d ActionsDocument) MarshalJSON() ([]byte, error) {
+	type actionsDocument ActionsDocument
+	normalized := actionsDocument(d)
+	if normalized.Actions == nil {
+		normalized.Actions = []Action{}
+	}
+	return json.Marshal(normalized)
+}
+
+// Validate checks every action with the same fixed rules as the interpreter.
+func (d ActionsDocument) Validate() error {
+	var problems []string
+	for i, action := range d.Actions {
+		if action == nil {
+			problems = append(problems, fmt.Sprintf("actions[%d]: action is required", i))
+			continue
+		}
+		if err := validateAction(action); err != nil {
+			problems = append(problems, fmt.Sprintf("actions[%d]: %v", i, err))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// ValidateActions checks every action with the same fixed rules as the interpreter.
+func ValidateActions(document ActionsDocument) error {
+	return document.Validate()
+}
+
+func validateAction(action Action) error {
+	switch typed := action.(type) {
+	case FetchArchive:
+		if typed.Do != "fetch_archive" {
+			return fmt.Errorf("do: must be fetch_archive")
+		}
+		if err := validateActionURL(typed.URL); err != nil {
+			return err
+		}
+		if !actionSHA256Pattern.MatchString(typed.SHA256) {
+			return fmt.Errorf("sha256: must be 64 lowercase hex characters")
+		}
+		if err := validateActionPath(typed.Dest); err != nil {
+			return err
+		}
+		if typed.StripComponents < 0 || typed.StripComponents > 3 {
+			return fmt.Errorf("strip_components: must be between 0 and 3")
+		}
+		return nil
+	case SystemdEnable:
+		if typed.Do != "systemd_enable" {
+			return fmt.Errorf("do: must be systemd_enable")
+		}
+		if err := validateActionUnit(typed.Unit); err != nil {
+			return err
+		}
+		return nil
+	case FirewallApply:
+		if typed.Do != "firewall_apply" {
+			return fmt.Errorf("do: must be firewall_apply")
+		}
+		if typed.Default != "deny" && typed.Default != "allow" {
+			return fmt.Errorf("default: must be deny or allow")
+		}
+		for i, rule := range typed.Allow {
+			prefix := fmt.Sprintf("allow[%d]", i)
+			if rule.Port < 1 || rule.Port > 65535 {
+				return fmt.Errorf("%s.port: must be between 1 and 65535", prefix)
+			}
+			if rule.Proto != "tcp" && rule.Proto != "udp" {
+				return fmt.Errorf("%s.proto: must be tcp or udp", prefix)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown action %T", action)
+	}
+}
+
+func validateActionURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("url: must be a valid URL: %v", err)
+	}
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("url: must use https")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("url: must not include credentials")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return fmt.Errorf("url: must include a host")
+	}
+	if _, allowed := allowedActionHosts[host]; !allowed {
+		return fmt.Errorf("url: host %q is not allowed", host)
+	}
+	return nil
+}
+
+func validateActionPath(path string) error {
+	if !actionPathPattern.MatchString(path) {
+		return fmt.Errorf("dest: must match ^/[A-Za-z0-9._/+-]{1,200}$")
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == ".." {
+			return fmt.Errorf("dest: must not contain a .. segment")
+		}
+	}
+	return nil
+}
+
+func validateActionUnit(unit string) error {
+	if !actionUnitPattern.MatchString(unit) {
+		return fmt.Errorf("unit: must match ^[a-z0-9@._-]{1,100}\\.service$")
+	}
+	return nil
+}
+
+// InterpreterScript returns a copy of the embedded actions interpreter.
+func InterpreterScript() []byte {
+	return append([]byte(nil), actionsInterpreter...)
+}
+
+// TemplateFS returns the embedded role template filesystem rooted at templates/.
+func TemplateFS() fs.FS {
+	sub, err := fs.Sub(templateFiles, "templates")
+	if err != nil {
+		panic(fmt.Sprintf("render: embedded templates: %v", err))
+	}
+	return sub
+}
+
+// File is one template file rendered by FromRole.
+type File struct {
+	Path    string
+	Mode    string
+	Content []byte
+}
+
+// RoleArtifacts is the compiled, typed output of one resolved catalog role.
+type RoleArtifacts struct {
+	Packages []string
+	Actions  []Action
+	Files    []File
+}
+
+// FromRole compiles a resolved role into packages, typed runtime actions, and
+// fixed template files. Template parameters are passed only as data to
+// text/template; they never reach actions or command lines.
+func FromRole(resolved catalog.ResolvedRole, templates fs.FS) (RoleArtifacts, error) {
+	artifacts := RoleArtifacts{
+		Packages: append([]string(nil), resolved.Role.Packages...),
+	}
+	sources := make(map[string]catalog.Source, len(resolved.Role.Sources))
+	for _, source := range resolved.Role.Sources {
+		sources[source.ID] = source
+	}
+
+	for i, action := range resolved.Role.Actions {
+		prefix := fmt.Sprintf("actions[%d]", i)
+		switch action.Do {
+		case "fetch_archive":
+			source, exists := sources[action.Source]
+			if !exists {
+				return RoleArtifacts{}, fmt.Errorf("%s: unknown source %q", prefix, action.Source)
+			}
+			if source.Kind != "archive" {
+				return RoleArtifacts{}, fmt.Errorf("%s: source %q must be of kind archive", prefix, action.Source)
+			}
+			runtimeAction := FetchArchive{
+				Do:              "fetch_archive",
+				URL:             source.URL,
+				SHA256:          source.SHA256,
+				Dest:            action.Dest,
+				StripComponents: action.StripComponents,
+			}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "systemd_enable":
+			runtimeAction := SystemdEnable{Do: "systemd_enable", Unit: action.Unit}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "write_template":
+			if templates == nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: template filesystem is required", prefix)
+			}
+			if !templateIDPattern.MatchString(action.Template) {
+				return RoleArtifacts{}, fmt.Errorf("%s.template: must match ^[A-Za-z0-9][A-Za-z0-9._-]*$", prefix)
+			}
+			if err := validateActionPath(action.Dest); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			content, err := renderRoleTemplate(templates, action.Template, resolved.Params)
+			if err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Files = append(artifacts.Files, File{
+				Path:    action.Dest,
+				Mode:    templateFileMode,
+				Content: content,
+			})
+		default:
+			return RoleArtifacts{}, fmt.Errorf("%s.do: unsupported role action %q", prefix, action.Do)
+		}
+	}
+
+	if err := (ActionsDocument{Actions: artifacts.Actions}).Validate(); err != nil {
+		return RoleArtifacts{}, err
+	}
+	return artifacts, nil
+}
+
+func renderRoleTemplate(templates fs.FS, templateID string, params map[string]any) ([]byte, error) {
+	source, err := fs.ReadFile(templates, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("read template %q: %w", templateID, err)
+	}
+	parsed, err := template.New(templateID).Option("missingkey=error").Parse(string(source))
+	if err != nil {
+		return nil, fmt.Errorf("parse template %q: %w", templateID, err)
+	}
+	var output bytes.Buffer
+	if err := parsed.Execute(&output, params); err != nil {
+		return nil, fmt.Errorf("render template %q: %w", templateID, err)
+	}
+	return output.Bytes(), nil
+}
+
+func encodeActionsDocument(document ActionsDocument) ([]byte, error) {
+	encoded, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
+}

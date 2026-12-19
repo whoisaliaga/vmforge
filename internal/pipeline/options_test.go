@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/judainho/vmforge/internal/build"
+	"github.com/judainho/vmforge/internal/spec"
 )
 
 func TestResolveOptionsDefaults(t *testing.T) {
@@ -63,5 +64,19 @@ func TestResolveOptionsDefaultOutputDir(t *testing.T) {
 	}
 	if got.WorkDir != filepath.Join(dir, "work") {
 		t.Errorf("WorkDir = %q, want explicit path", got.WorkDir)
+	}
+}
+
+func TestRunnerOptionsRequireActionsMarker(t *testing.T) {
+	input := spec.VMSpec{
+		Resources: spec.Resources{CPUs: 1, MemoryMB: 512},
+		Users:     []spec.User{{Name: "deploy"}},
+	}
+	opts := runnerOptions(input, "overlay.qcow2", "seed.iso", "work", "key", nil)
+	if !opts.RequireActionsMarker {
+		t.Error("runnerOptions RequireActionsMarker = false, want true for rendered seeds with the interpreter")
+	}
+	if opts.SSHUser != "deploy" || opts.OverlayPath != "overlay.qcow2" || opts.SeedISOPath != "seed.iso" {
+		t.Errorf("runnerOptions = %#v", opts)
 	}
 }

@@ -3,6 +3,7 @@ package render_test
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,12 +14,39 @@ import (
 )
 
 type renderedUserData struct {
-	Hostname        string         `yaml:"hostname"`
-	DisableRoot     bool           `yaml:"disable_root"`
-	SSHPasswordAuth bool           `yaml:"ssh_pwauth"`
-	Packages        []string       `yaml:"packages"`
-	Users           []renderedUser `yaml:"users"`
-	RunCmd          []string       `yaml:"runcmd"`
+	Hostname        string              `yaml:"hostname"`
+	DisableRoot     bool                `yaml:"disable_root"`
+	SSHPasswordAuth bool                `yaml:"ssh_pwauth"`
+	Packages        []string            `yaml:"packages"`
+	Users           []renderedUser      `yaml:"users"`
+	WriteFiles      []renderedWriteFile `yaml:"write_files"`
+	RunCmd          [][]string          `yaml:"runcmd"`
+}
+
+type renderedWriteFile struct {
+	Path        string `yaml:"path"`
+	Permissions string `yaml:"permissions"`
+	Content     string `yaml:"content"`
+}
+
+type renderedActionsDocument struct {
+	Actions []renderedAction `json:"actions"`
+}
+
+type renderedAction struct {
+	Do              string                 `json:"do"`
+	URL             string                 `json:"url"`
+	SHA256          string                 `json:"sha256"`
+	Dest            string                 `json:"dest"`
+	StripComponents int                    `json:"strip_components"`
+	Unit            string                 `json:"unit"`
+	Default         string                 `json:"default"`
+	Allow           []renderedFirewallRule `json:"allow"`
+}
+
+type renderedFirewallRule struct {
+	Port  int    `json:"port"`
+	Proto string `json:"proto"`
 }
 
 type renderedUser struct {
@@ -114,26 +142,36 @@ func TestRenderS4Example(t *testing.T) {
 		t.Fatalf("Render() error = %v", err)
 	}
 
-	wantUserData := renderedUserData{
-		Hostname:        "web-deploy",
-		DisableRoot:     true,
-		SSHPasswordAuth: false,
-		Packages:        []string{"nginx", "docker.io"},
-		Users: []renderedUser{{
-			Name:              "deploy",
-			SSHAuthorizedKeys: []string{publicKey(1), opts.BuildPublicKey},
-			Sudo:              false,
-		}},
-		RunCmd: []string{
-			"ufw default deny incoming",
-			"ufw default allow outgoing",
-			"ufw allow 22/tcp",
-			"ufw allow 443/tcp",
-			"ufw --force enable",
-		},
+	gotUserData := decodeUserData(t, seed.UserData)
+	if gotUserData.Hostname != "web-deploy" || !gotUserData.DisableRoot || gotUserData.SSHPasswordAuth {
+		t.Errorf("user-data base fields = %#v", gotUserData)
 	}
-	if got := decodeUserData(t, seed.UserData); !reflect.DeepEqual(got, wantUserData) {
-		t.Errorf("user-data = %#v, want %#v", got, wantUserData)
+	if !reflect.DeepEqual(gotUserData.Packages, []string{"nginx", "docker.io"}) {
+		t.Errorf("packages = %#v", gotUserData.Packages)
+	}
+	wantUsers := []renderedUser{{
+		Name:              "deploy",
+		SSHAuthorizedKeys: []string{publicKey(1), opts.BuildPublicKey},
+		Sudo:              false,
+	}}
+	if !reflect.DeepEqual(gotUserData.Users, wantUsers) {
+		t.Errorf("users = %#v, want %#v", gotUserData.Users, wantUsers)
+	}
+	wantRunCmd := [][]string{{"/usr/local/sbin/vmforge-actions", "/etc/vmforge/actions.json"}}
+	if !reflect.DeepEqual(gotUserData.RunCmd, wantRunCmd) {
+		t.Errorf("runcmd = %#v, want exactly %#v", gotUserData.RunCmd, wantRunCmd)
+	}
+	assertWriteFiles(t, gotUserData.WriteFiles)
+	wantActions := []renderedAction{{
+		Do:      "firewall_apply",
+		Default: "deny",
+		Allow: []renderedFirewallRule{
+			{Port: 22, Proto: "tcp"},
+			{Port: 443, Proto: "tcp"},
+		},
+	}}
+	if gotActions := decodeWriteFileActions(t, gotUserData.WriteFiles); !reflect.DeepEqual(gotActions, wantActions) {
+		t.Errorf("actions.json = %#v, want %#v", gotActions, wantActions)
 	}
 
 	var gotMetaData renderedMetaData
@@ -160,6 +198,32 @@ func TestRenderS4Example(t *testing.T) {
 	}
 }
 
+func assertWriteFiles(t *testing.T, files []renderedWriteFile) {
+	t.Helper()
+	if len(files) != 2 {
+		t.Fatalf("write_files = %#v, want interpreter and actions.json", files)
+	}
+	if files[0].Path != "/usr/local/sbin/vmforge-actions" || files[0].Permissions != "0755" {
+		t.Errorf("interpreter write_file = %#v", files[0])
+	}
+	if !strings.HasPrefix(files[0].Content, "#!") || !strings.Contains(files[0].Content, "vmforge-actions") {
+		t.Errorf("interpreter write_file content does not look like the interpreter: %q", files[0].Content)
+	}
+	if files[1].Path != "/etc/vmforge/actions.json" || files[1].Permissions != "0644" {
+		t.Errorf("actions write_file = %#v", files[1])
+	}
+}
+
+func decodeWriteFileActions(t *testing.T, files []renderedWriteFile) []renderedAction {
+	t.Helper()
+	assertWriteFiles(t, files)
+	var document renderedActionsDocument
+	if err := json.Unmarshal([]byte(files[1].Content), &document); err != nil {
+		t.Fatalf("actions.json is not valid JSON: %v\n%s", err, files[1].Content)
+	}
+	return document.Actions
+}
+
 func TestRenderInjectsBuildKeyAndMapsSudo(t *testing.T) {
 	input := validVMSpec()
 	opts := validOptions()
@@ -182,20 +246,20 @@ func TestRenderInjectsBuildKeyAndMapsSudo(t *testing.T) {
 	}
 }
 
-func TestRenderFirewallRunCmd(t *testing.T) {
+func TestRenderFirewallAction(t *testing.T) {
 	tests := []struct {
 		name     string
 		firewall spec.Firewall
-		want     []string
+		want     []renderedAction
 	}{
 		{
 			name:     "default allow without rules",
 			firewall: spec.Firewall{Default: "allow"},
-			want: []string{
-				"ufw default allow incoming",
-				"ufw default allow outgoing",
-				"ufw --force enable",
-			},
+			want: []renderedAction{{
+				Do:      "firewall_apply",
+				Default: "allow",
+				Allow:   []renderedFirewallRule{},
+			}},
 		},
 		{
 			name: "exact ordered allow rules",
@@ -203,13 +267,14 @@ func TestRenderFirewallRunCmd(t *testing.T) {
 				{Port: 53, Proto: "udp"},
 				{Port: 8080, Proto: "tcp"},
 			}},
-			want: []string{
-				"ufw default deny incoming",
-				"ufw default allow outgoing",
-				"ufw allow 53/udp",
-				"ufw allow 8080/tcp",
-				"ufw --force enable",
-			},
+			want: []renderedAction{{
+				Do:      "firewall_apply",
+				Default: "deny",
+				Allow: []renderedFirewallRule{
+					{Port: 53, Proto: "udp"},
+					{Port: 8080, Proto: "tcp"},
+				},
+			}},
 		},
 	}
 
@@ -221,8 +286,16 @@ func TestRenderFirewallRunCmd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Render() error = %v", err)
 			}
-			if got := decodeUserData(t, seed.UserData).RunCmd; !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("runcmd = %#v, want %#v", got, tt.want)
+			gotUserData := decodeUserData(t, seed.UserData)
+			if got := decodeWriteFileActions(t, gotUserData.WriteFiles); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("actions = %#v, want %#v", got, tt.want)
+			}
+			if strings.Contains(string(seed.UserData), "ufw ") {
+				t.Errorf("user-data still contains ufw runcmd entries:\n%s", seed.UserData)
+			}
+			wantRunCmd := [][]string{{"/usr/local/sbin/vmforge-actions", "/etc/vmforge/actions.json"}}
+			if !reflect.DeepEqual(gotUserData.RunCmd, wantRunCmd) {
+				t.Errorf("runcmd = %#v, want %#v", gotUserData.RunCmd, wantRunCmd)
 			}
 		})
 	}
@@ -234,26 +307,24 @@ func TestRenderRunCmdExcludesFreeText(t *testing.T) {
 	input.Users[0].SSHKeys = []string{publicKey(1) + " declared-comment"}
 	opts := validOptions()
 	opts.BuildPublicKey += " build-comment"
-	want := []string{
-		"ufw default deny incoming",
-		"ufw default allow outgoing",
-		"ufw allow 22/tcp",
-		"ufw allow 443/tcp",
-		"ufw --force enable",
-	}
+	want := [][]string{{"/usr/local/sbin/vmforge-actions", "/etc/vmforge/actions.json"}}
 
 	seed, err := render.Render(input, opts)
 	if err != nil {
 		t.Fatalf("Render() error = %v", err)
 	}
-	got := decodeUserData(t, seed.UserData).RunCmd
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("runcmd = %#v, want exactly %#v", got, want)
+	gotUserData := decodeUserData(t, seed.UserData)
+	if !reflect.DeepEqual(gotUserData.RunCmd, want) {
+		t.Fatalf("runcmd = %#v, want exactly %#v", gotUserData.RunCmd, want)
 	}
-	commands := strings.Join(got, "\n")
+	assertWriteFiles(t, gotUserData.WriteFiles)
+	commandSurface := strings.Join([]string{
+		strings.Join(gotUserData.RunCmd[0], " "),
+		gotUserData.WriteFiles[1].Content,
+	}, "\n")
 	for _, freeText := range []string{input.Packages[0], input.Users[0].SSHKeys[0], opts.BuildPublicKey} {
-		if strings.Contains(commands, freeText) {
-			t.Errorf("runcmd contains free-text spec value %q", freeText)
+		if strings.Contains(commandSurface, freeText) {
+			t.Errorf("runcmd/actions.json contains free-text spec value %q", freeText)
 		}
 	}
 }

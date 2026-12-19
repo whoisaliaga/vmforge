@@ -171,3 +171,100 @@ func writeTestPrivateKey(t *testing.T, path string) {
 		t.Fatalf("write test SSH key: %v", err)
 	}
 }
+
+type fakeExitStatusError struct {
+	status  int
+	message string
+}
+
+func (e fakeExitStatusError) Error() string   { return e.message }
+func (e fakeExitStatusError) ExitStatus() int { return e.status }
+
+func TestWaitReadyRequireActionsMarkerSuccess(t *testing.T) {
+	vm := &VM{opts: Options{RequireActionsMarker: true, WaitTimeout: time.Second}}
+	var commands []string
+	err := vm.waitReady(context.Background(), func(_ context.Context, command string) (string, error) {
+		commands = append(commands, command)
+		return "", nil
+	})
+	if err != nil {
+		t.Fatalf("waitReady() error = %v, want nil", err)
+	}
+	if len(commands) != 1 || commands[0] != actionsReadinessCommand {
+		t.Fatalf("readiness commands = %q, want [%q]", commands, actionsReadinessCommand)
+	}
+}
+
+func TestWaitReadyRequireActionsMarkerFailedIsImmediate(t *testing.T) {
+	vm := &VM{opts: Options{RequireActionsMarker: true, WaitTimeout: time.Minute}}
+	calls := 0
+	reason := "ActionError: sha256 mismatch: expected aaa got bbb\n"
+	started := time.Now()
+	err := vm.waitReady(context.Background(), func(_ context.Context, command string) (string, error) {
+		if command != actionsReadinessCommand {
+			t.Errorf("readiness command = %q, want fixed actions command", command)
+		}
+		calls++
+		return reason, fakeExitStatusError{status: 3, message: "exit status 3"}
+	})
+	if time.Since(started) > time.Second {
+		t.Errorf("waitReady() took %v, want immediate failure", time.Since(started))
+	}
+	if calls != 1 {
+		t.Errorf("readiness polls = %d, want 1", calls)
+	}
+	if err == nil {
+		t.Fatal("waitReady() error = nil, want actions failure")
+	}
+	if !errors.Is(err, ErrActionsFailed) {
+		t.Errorf("waitReady() error = %v, want errors.Is(ErrActionsFailed)", err)
+	}
+	if !strings.Contains(err.Error(), "sha256 mismatch: expected aaa got bbb") {
+		t.Errorf("waitReady() error = %q, want marker reason text", err)
+	}
+}
+
+func TestWaitReadyRequireActionsMarkerPollsUntilTimeout(t *testing.T) {
+	vm := &VM{opts: Options{RequireActionsMarker: true, WaitTimeout: 40 * time.Millisecond}}
+	calls := 0
+	err := vm.waitReady(context.Background(), func(_ context.Context, command string) (string, error) {
+		if command != actionsReadinessCommand {
+			t.Errorf("readiness command = %q, want fixed actions command", command)
+		}
+		calls++
+		return "", fakeExitStatusError{status: 1, message: "exit status 1"}
+	})
+	if err == nil {
+		t.Fatal("waitReady() error = nil, want timeout")
+	}
+	if calls < 1 {
+		t.Errorf("readiness polls = %d, want at least 1", calls)
+	}
+	if !strings.Contains(err.Error(), "last readiness check") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Errorf("waitReady() error = %q, want timeout with last poll error", err)
+	}
+	if errors.Is(err, ErrActionsFailed) {
+		t.Errorf("waitReady() error = %v, must not classify pending as actions failure", err)
+	}
+}
+
+func TestWaitReadyDefaultKeepsOldReadinessCommand(t *testing.T) {
+	vm := &VM{opts: Options{WaitTimeout: 30 * time.Millisecond}}
+	calls := 0
+	err := vm.waitReady(context.Background(), func(_ context.Context, command string) (string, error) {
+		if command != readinessCommand {
+			t.Errorf("readiness command = %q, want %q", command, readinessCommand)
+		}
+		calls++
+		return "", fakeExitStatusError{status: 3, message: "exit status 3"}
+	})
+	if err == nil || !strings.Contains(err.Error(), "wait for VM readiness") {
+		t.Fatalf("waitReady() error = %v, want timeout rather than actions failure", err)
+	}
+	if errors.Is(err, ErrActionsFailed) {
+		t.Errorf("default readiness treated exit 3 as actions failure: %v", err)
+	}
+	if calls < 1 {
+		t.Errorf("readiness polls = %d, want at least 1", calls)
+	}
+}

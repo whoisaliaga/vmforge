@@ -235,15 +235,16 @@ func validateBuildInput(input spec.VMSpec) error {
 
 func runnerOptions(input spec.VMSpec, overlayPath, seedISOPath, workDir, keyPath string, forwards []string) runner.Options {
 	return runner.Options{
-		OverlayPath:       overlayPath,
-		SeedISOPath:       seedISOPath,
-		CPUs:              input.Resources.CPUs,
-		MemoryMB:          input.Resources.MemoryMB,
-		SSHUser:           input.Users[0].Name,
-		SSHKeyPath:        keyPath,
-		SSHPort:           0,
-		ExtraHostForwards: forwards,
-		SerialLogPath:     filepath.Join(workDir, "serial.log"),
+		OverlayPath:          overlayPath,
+		SeedISOPath:          seedISOPath,
+		CPUs:                 input.Resources.CPUs,
+		MemoryMB:             input.Resources.MemoryMB,
+		SSHUser:              input.Users[0].Name,
+		SSHKeyPath:           keyPath,
+		SSHPort:              0,
+		ExtraHostForwards:    forwards,
+		SerialLogPath:        filepath.Join(workDir, "serial.log"),
+		RequireActionsMarker: true,
 	}
 }
 
