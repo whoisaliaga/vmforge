@@ -46,7 +46,7 @@ https://cloud-images.ubuntu.com/noble/20261215/noble-server-cloudimg-amd64.img
 SHA-256: 8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757
 ```
 
-El CLI guarda la base en el directorio de caché del usuario (`os.UserCacheDir()/vmforge`, normalmente `~/.cache/vmforge` en Linux). La variable `VMFORGE_CACHE_DIR` selecciona la caché del test smoke descrito más abajo.
+El CLI guarda la base en el directorio de caché del usuario (`os.UserCacheDir()/vmforge`, normalmente `~/.cache/vmforge` en Linux). Si definís `VMFORGE_CACHE_DIR`, el CLI usa ese directorio (debe contener `ubuntu-24.04.img`, o se descarga ahí) y también lo respeta el test smoke descrito más abajo.
 
 ## Arquitectura
 
