@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,10 +30,22 @@ const (
 	readinessCommand        = "test -f /var/lib/cloud/instance/boot-finished"
 	actionsReadinessCommand = `if test -f /var/lib/vmforge/actions.failed; then cat /var/lib/vmforge/actions.failed; exit 3; elif test -f /var/lib/cloud/instance/boot-finished && test -f /var/lib/vmforge/actions.ok; then exit 0; else exit 1; fi`
 	emulationWarning        = "KVM is unavailable; falling back to slow software emulation"
+	managementNICMAC        = "52:54:00:12:34:56"
+)
+
+var (
+	nicMACPattern = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
+	netdevPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@=,+-]+$`)
 )
 
 // ErrActionsFailed marks a VM whose actions interpreter failed closed.
 var ErrActionsFailed = errors.New("VM actions failed")
+
+// NIC describes one additional QEMU network interface.
+type NIC struct {
+	MAC    string
+	Netdev string
+}
 
 // Options configures a headless QEMU VM and its SSH access.
 type Options struct {
@@ -47,10 +60,196 @@ type Options struct {
 	SSHPort           int
 	SerialLogPath     string
 	ExtraHostForwards []string
+	ExtraNICs         []NIC
 	WaitTimeout       time.Duration
 	// RequireActionsMarker additionally requires /var/lib/vmforge/actions.ok
 	// and treats /var/lib/vmforge/actions.failed as a build error.
 	RequireActionsMarker bool
+}
+
+// FleetNode is one named VM started by StartFleet.
+type FleetNode struct {
+	Name    string
+	Options Options
+}
+
+// Fleet is a set of VMs booted wave by wave.
+type Fleet struct {
+	mu       sync.Mutex
+	vms      map[string]*VM
+	order    []string
+	cancel   context.CancelFunc
+	stopOnce sync.Once
+	stopErr  error
+}
+
+var fleetWaitReady = func(ctx context.Context, vm *VM) error {
+	return vm.WaitReady(ctx)
+}
+
+// StartFleet boots the given waves of nodes and stops every VM on failure.
+// Within a wave it starts and waits for up to maxParallel VMs concurrently; the
+// next wave starts only after every node in the previous wave is ready. The
+// first failure cancels the rest, stops every VM already started, and returns
+// an error naming the failing node while preserving errors.Is unwrapping.
+func StartFleet(ctx context.Context, waves [][]FleetNode, maxParallel int) (*Fleet, error) {
+	if maxParallel < 1 {
+		return nil, fmt.Errorf("fleet: maxParallel must be at least 1, got %d", maxParallel)
+	}
+	seenNames := make(map[string]struct{})
+	var order []string
+	for i, wave := range waves {
+		for j, node := range wave {
+			if node.Name == "" {
+				return nil, fmt.Errorf("fleet: wave %d node %d: name is required", i, j)
+			}
+			if _, exists := seenNames[node.Name]; exists {
+				return nil, fmt.Errorf("fleet: duplicate node name %q", node.Name)
+			}
+			seenNames[node.Name] = struct{}{}
+			order = append(order, node.Name)
+		}
+	}
+
+	fleetCtx, cancel := context.WithCancel(ctx)
+	fleet := &Fleet{
+		vms:    make(map[string]*VM, len(order)),
+		order:  order,
+		cancel: cancel,
+	}
+	var (
+		errMu    sync.Mutex
+		firstErr error
+	)
+	recordFailure := func(err error) {
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancel()
+		}
+		errMu.Unlock()
+	}
+	hasFailure := func() bool {
+		errMu.Lock()
+		defer errMu.Unlock()
+		return firstErr != nil
+	}
+	failure := func() error {
+		errMu.Lock()
+		defer errMu.Unlock()
+		return firstErr
+	}
+
+	for _, wave := range waves {
+		if hasFailure() {
+			break
+		}
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, maxParallel)
+		for _, node := range wave {
+			node := node
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-fleetCtx.Done():
+					recordFailure(fmt.Errorf("node %q: %w", node.Name, fleetCtx.Err()))
+					return
+				}
+				defer func() { <-sem }()
+				if err := fleetCtx.Err(); err != nil {
+					recordFailure(fmt.Errorf("node %q: %w", node.Name, err))
+					return
+				}
+				vm, err := Start(fleetCtx, node.Options)
+				if err != nil {
+					recordFailure(fmt.Errorf("node %q: %w", node.Name, err))
+					return
+				}
+				fleet.add(node.Name, vm)
+				if err := fleetWaitReady(fleetCtx, vm); err != nil {
+					recordFailure(fmt.Errorf("node %q: %w", node.Name, err))
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	if err := failure(); err != nil {
+		if stopErr := fleet.Stop(); stopErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("fleet cleanup: %w", stopErr))
+		}
+		return nil, err
+	}
+	return fleet, nil
+}
+
+func (f *Fleet) add(name string, vm *VM) {
+	f.mu.Lock()
+	f.vms[name] = vm
+	f.mu.Unlock()
+}
+
+// VM returns the named VM, or nil when absent.
+func (f *Fleet) VM(name string) *VM {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.vms[name]
+}
+
+// Names returns the fleet node names in input order.
+func (f *Fleet) Names() []string {
+	return append([]string(nil), f.order...)
+}
+
+// Stop terminates every VM in the fleet. It is idempotent and joins errors.
+func (f *Fleet) Stop() error {
+	f.stopOnce.Do(func() {
+		f.mu.Lock()
+		vms := make([]*VM, 0, len(f.vms))
+		for _, name := range f.order {
+			if vm := f.vms[name]; vm != nil {
+				vms = append(vms, vm)
+			}
+		}
+		f.mu.Unlock()
+
+		errs := make([]error, len(vms))
+		var wg sync.WaitGroup
+		for i, vm := range vms {
+			i, vm := i, vm
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = vm.Stop()
+			}()
+		}
+		wg.Wait()
+		var joined []error
+		for _, err := range errs {
+			if err != nil {
+				joined = append(joined, err)
+			}
+		}
+		f.stopErr = errors.Join(joined...)
+		if f.cancel != nil {
+			f.cancel()
+		}
+	})
+	return f.stopErr
+}
+
+func validateExtraNICs(nics []NIC) error {
+	for i, nic := range nics {
+		if !nicMACPattern.MatchString(nic.MAC) {
+			return fmt.Errorf("extraNICs[%d].mac: must be a lowercase colon-separated MAC address", i)
+		}
+		if !netdevPattern.MatchString(nic.Netdev) {
+			return fmt.Errorf("extraNICs[%d].netdev: must be non-empty and contain no whitespace or shell metacharacters", i)
+		}
+	}
+	return nil
 }
 
 // VM owns a QEMU process and its reusable SSH client.
@@ -83,6 +282,9 @@ func Start(ctx context.Context, opts Options) (*VM, error) {
 	}
 	if opts.SSHPort < 0 || opts.SSHPort > 65535 {
 		return nil, fmt.Errorf("invalid SSH host port %d", opts.SSHPort)
+	}
+	if err := validateExtraNICs(opts.ExtraNICs); err != nil {
+		return nil, err
 	}
 	if opts.SSHPort == 0 {
 		port, err := freeTCPPort()
@@ -327,7 +529,7 @@ func (vm *VM) wait() {
 }
 
 func buildQEMUArgs(opts Options, sshPort int, hasKVM bool) []string {
-	args := make([]string, 0, 20)
+	args := make([]string, 0, 20+2*len(opts.ExtraNICs))
 	if hasKVM {
 		args = append(args, "-enable-kvm", "-cpu", "host")
 	}
@@ -335,13 +537,22 @@ func buildQEMUArgs(opts Options, sshPort int, hasKVM bool) []string {
 	for _, forward := range opts.ExtraHostForwards {
 		netdev += ",hostfwd=" + forward
 	}
-	return append(args,
+	args = append(args,
 		"-m", strconv.Itoa(opts.MemoryMB),
 		"-smp", strconv.Itoa(opts.CPUs),
 		"-drive", fmt.Sprintf("file=%s,if=virtio,format=qcow2", opts.OverlayPath),
 		"-drive", fmt.Sprintf("file=%s,format=raw,if=virtio", opts.SeedISOPath),
 		"-netdev", netdev,
-		"-device", "virtio-net-pci,netdev=n0",
+		"-device", "virtio-net-pci,netdev=n0,mac="+managementNICMAC,
+	)
+	for i, nic := range opts.ExtraNICs {
+		id := fmt.Sprintf("nic%d", i+1)
+		args = append(args,
+			"-netdev", nic.Netdev+",id="+id,
+			"-device", fmt.Sprintf("virtio-net-pci,netdev=%s,mac=%s", id, nic.MAC),
+		)
+	}
+	return append(args,
 		"-smbios", "type=1,serial=ds=nocloud",
 		"-display", "none",
 		"-serial", "file:"+opts.SerialLogPath,

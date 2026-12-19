@@ -7,10 +7,12 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -38,7 +40,7 @@ func TestBuildQEMUArgs(t *testing.T) {
 		"-drive", "file=overlay with spaces.qcow2,if=virtio,format=qcow2",
 		"-drive", "file=seed.iso,format=raw,if=virtio",
 		"-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8443-:443",
-		"-device", "virtio-net-pci,netdev=n0",
+		"-device", "virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56",
 		"-smbios", "type=1,serial=ds=nocloud",
 		"-display", "none",
 		"-serial", "file:serial.log",
@@ -46,6 +48,136 @@ func TestBuildQEMUArgs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("buildQEMUArgs() =\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestBuildQEMUArgsV1OnlyAddsExplicitManagementMAC(t *testing.T) {
+	opts := Options{
+		OverlayPath:   "overlay.qcow2",
+		SeedISOPath:   "seed.iso",
+		CPUs:          1,
+		MemoryMB:      1024,
+		SerialLogPath: "serial.log",
+	}
+	got := buildQEMUArgs(opts, 2222, true)
+	want := []string{
+		"-enable-kvm",
+		"-cpu", "host",
+		"-m", "1024",
+		"-smp", "1",
+		"-drive", "file=overlay.qcow2,if=virtio,format=qcow2",
+		"-drive", "file=seed.iso,format=raw,if=virtio",
+		"-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22",
+		"-device", "virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56",
+		"-smbios", "type=1,serial=ds=nocloud",
+		"-display", "none",
+		"-serial", "file:serial.log",
+		"-no-reboot",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("v1 buildQEMUArgs() =\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestBuildQEMUArgsWithExtraNICs(t *testing.T) {
+	netdev1 := "dgram,local.type=inet,local.host=127.0.0.1,local.port=40001,remote.type=inet,remote.host=127.0.0.1,remote.port=40000"
+	netdev2 := "dgram,local.type=inet,local.host=127.0.0.1,local.port=40002,remote.type=inet,remote.host=127.0.0.1,remote.port=40000"
+	opts := Options{
+		OverlayPath:   "overlay.qcow2",
+		SeedISOPath:   "seed.iso",
+		CPUs:          1,
+		MemoryMB:      1024,
+		SerialLogPath: "serial.log",
+		ExtraNICs: []NIC{
+			{MAC: "52:54:00:aa:00:00", Netdev: netdev1},
+			{MAC: "52:54:00:aa:00:01", Netdev: netdev2},
+		},
+	}
+	got := buildQEMUArgs(opts, 2222, true)
+	want := []string{
+		"-enable-kvm",
+		"-cpu", "host",
+		"-m", "1024",
+		"-smp", "1",
+		"-drive", "file=overlay.qcow2,if=virtio,format=qcow2",
+		"-drive", "file=seed.iso,format=raw,if=virtio",
+		"-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22",
+		"-device", "virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56",
+		"-netdev", netdev1 + ",id=nic1",
+		"-device", "virtio-net-pci,netdev=nic1,mac=52:54:00:aa:00:00",
+		"-netdev", netdev2 + ",id=nic2",
+		"-device", "virtio-net-pci,netdev=nic2,mac=52:54:00:aa:00:01",
+		"-smbios", "type=1,serial=ds=nocloud",
+		"-display", "none",
+		"-serial", "file:serial.log",
+		"-no-reboot",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildQEMUArgs() =\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestStartRejectsInvalidExtraNICs(t *testing.T) {
+	validMAC := "52:54:00:aa:00:00"
+	validNetdev := "dgram,local.type=inet,local.host=127.0.0.1,local.port=40001,remote.type=inet,remote.host=127.0.0.1,remote.port=40000"
+	tests := []struct {
+		name      string
+		nics      []NIC
+		wantError string
+	}{
+		{name: "uppercase MAC", nics: []NIC{{MAC: "52:54:00:AA:00:00", Netdev: validNetdev}}, wantError: "extraNICs[0].mac"},
+		{name: "short MAC", nics: []NIC{{MAC: "52:54:00:aa:00", Netdev: validNetdev}}, wantError: "extraNICs[0].mac"},
+		{name: "invalid MAC", nics: []NIC{{MAC: "not-a-mac", Netdev: validNetdev}}, wantError: "extraNICs[0].mac"},
+		{name: "empty netdev", nics: []NIC{{MAC: validMAC, Netdev: ""}}, wantError: "extraNICs[0].netdev"},
+		{name: "netdev with whitespace", nics: []NIC{{MAC: validMAC, Netdev: "dgram, local.port=1"}}, wantError: "extraNICs[0].netdev"},
+		{name: "netdev with shell metacharacters", nics: []NIC{{MAC: validMAC, Netdev: "dgram;rm -rf /"}}, wantError: "extraNICs[0].netdev"},
+		{name: "second NIC invalid", nics: []NIC{{MAC: validMAC, Netdev: validNetdev}, {MAC: "bad", Netdev: validNetdev}}, wantError: "extraNICs[1].mac"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Start(context.Background(), Options{
+				QEMUBin:     filepath.Join(t.TempDir(), "missing-qemu"),
+				ExtraNICs:   tt.nics,
+				MemoryMB:    512,
+				CPUs:        1,
+				WaitTimeout: time.Second,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("Start() error = %v, want error containing %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestWaitReadySurfacesQEMUBindFailure(t *testing.T) {
+	tempDir := t.TempDir()
+	qemu := filepath.Join(tempDir, "qemu-bind-fail")
+	script := "#!/bin/sh\necho 'qemu-system-x86_64: -netdev dgram,id=nic1: Failed to bind socket: Address already in use' >&2\nexit 1\n"
+	if err := os.WriteFile(qemu, []byte(script), 0o700); err != nil {
+		t.Fatalf("write QEMU stub: %v", err)
+	}
+	vm, err := Start(context.Background(), Options{
+		QEMUBin:       qemu,
+		KVMPath:       filepath.Join(tempDir, "no-kvm"),
+		OverlayPath:   filepath.Join(tempDir, "overlay.qcow2"),
+		SeedISOPath:   filepath.Join(tempDir, "seed.iso"),
+		CPUs:          1,
+		MemoryMB:      512,
+		SSHUser:       "deploy",
+		SSHKeyPath:    filepath.Join(tempDir, "id_ed25519"),
+		SerialLogPath: filepath.Join(tempDir, "serial.log"),
+		WaitTimeout:   2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	t.Cleanup(func() { _ = vm.Stop() })
+	err = vm.WaitReady(context.Background())
+	if err == nil {
+		t.Fatal("WaitReady() error = nil, want early QEMU exit")
+	}
+	if !strings.Contains(err.Error(), "QEMU exited before readiness") || !strings.Contains(err.Error(), "Failed to bind socket") {
+		t.Fatalf("WaitReady() error = %q, want QEMU exit with bind failure output", err)
 	}
 }
 
@@ -245,6 +377,275 @@ func TestWaitReadyRequireActionsMarkerPollsUntilTimeout(t *testing.T) {
 	}
 	if errors.Is(err, ErrActionsFailed) {
 		t.Errorf("waitReady() error = %v, must not classify pending as actions failure", err)
+	}
+}
+
+func writeQEMUStub(t *testing.T, dir string) string {
+	t.Helper()
+	qemu := filepath.Join(dir, "qemu-stub")
+	if err := os.WriteFile(qemu, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatalf("write QEMU stub: %v", err)
+	}
+	return qemu
+}
+
+func fleetTestNodeOptions(dir, qemu, name string) Options {
+	return Options{
+		QEMUBin:       qemu,
+		KVMPath:       filepath.Join(dir, "no-kvm"),
+		OverlayPath:   filepath.Join(dir, name+".qcow2"),
+		SeedISOPath:   filepath.Join(dir, name+".iso"),
+		CPUs:          1,
+		MemoryMB:      512,
+		SerialLogPath: filepath.Join(dir, name+".serial"),
+		WaitTimeout:   5 * time.Second,
+	}
+}
+
+func fleetTestNodeName(vm *VM) string {
+	return strings.TrimSuffix(filepath.Base(vm.opts.SerialLogPath), ".serial")
+}
+
+func overrideFleetWaitReady(t *testing.T, fn func(context.Context, *VM) error) {
+	t.Helper()
+	original := fleetWaitReady
+	fleetWaitReady = fn
+	t.Cleanup(func() { fleetWaitReady = original })
+}
+
+func TestFleetWaveOrdering(t *testing.T) {
+	dir := t.TempDir()
+	qemu := writeQEMUStub(t, dir)
+	opts := func(name string) Options { return fleetTestNodeOptions(dir, qemu, name) }
+	waves := [][]FleetNode{
+		{{Name: "a", Options: opts("a")}, {Name: "b", Options: opts("b")}},
+		{{Name: "c", Options: opts("c")}},
+	}
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+
+	entered := make(chan string, 3)
+	var mu sync.Mutex
+	started := make(map[string]bool)
+	overrideFleetWaitReady(t, func(_ context.Context, vm *VM) error {
+		name := fleetTestNodeName(vm)
+		mu.Lock()
+		started[name] = true
+		mu.Unlock()
+		entered <- name
+		<-release
+		return nil
+	})
+
+	done := make(chan struct {
+		fleet *Fleet
+		err   error
+	}, 1)
+	go func() {
+		fleet, err := StartFleet(context.Background(), waves, 2)
+		done <- struct {
+			fleet *Fleet
+			err   error
+		}{fleet: fleet, err: err}
+	}()
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for wave 1 to start")
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	cStarted := started["c"]
+	startedCount := len(started)
+	mu.Unlock()
+	if cStarted || startedCount != 2 {
+		t.Fatalf("before wave 1 was ready: cStarted=%v startedCount=%d, want c not started and 2 wave-1 nodes", cStarted, startedCount)
+	}
+
+	releaseAll()
+	result := <-done
+	if result.err != nil {
+		t.Fatalf("StartFleet() error = %v", result.err)
+	}
+	if result.fleet == nil {
+		t.Fatal("StartFleet() fleet = nil, want fleet")
+	}
+	t.Cleanup(func() { _ = result.fleet.Stop() })
+
+	if got, want := result.fleet.Names(), []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Names() = %v, want %v", got, want)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if result.fleet.VM(name) == nil {
+			t.Errorf("VM(%q) = nil, want running VM", name)
+		}
+	}
+	if result.fleet.VM("missing") != nil {
+		t.Error("VM(missing) != nil, want nil")
+	}
+}
+
+func TestFleetParallelCap(t *testing.T) {
+	dir := t.TempDir()
+	qemu := writeQEMUStub(t, dir)
+	opts := func(name string) Options { return fleetTestNodeOptions(dir, qemu, name) }
+	waves := [][]FleetNode{{
+		{Name: "a", Options: opts("a")},
+		{Name: "b", Options: opts("b")},
+		{Name: "c", Options: opts("c")},
+		{Name: "d", Options: opts("d")},
+	}}
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+
+	startedCh := make(chan string, 4)
+	var mu sync.Mutex
+	current, maxSeen := 0, 0
+	overrideFleetWaitReady(t, func(_ context.Context, vm *VM) error {
+		name := fleetTestNodeName(vm)
+		mu.Lock()
+		current++
+		if current > maxSeen {
+			maxSeen = current
+		}
+		mu.Unlock()
+		startedCh <- name
+		<-release
+		mu.Lock()
+		current--
+		mu.Unlock()
+		return nil
+	})
+
+	done := make(chan struct {
+		fleet *Fleet
+		err   error
+	}, 1)
+	go func() {
+		fleet, err := StartFleet(context.Background(), waves, 2)
+		done <- struct {
+			fleet *Fleet
+			err   error
+		}{fleet: fleet, err: err}
+	}()
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-startedCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for parallel starts")
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotCurrent, gotMax := current, maxSeen
+	mu.Unlock()
+	if gotCurrent != 2 || gotMax != 2 {
+		t.Fatalf("while blocked: current=%d maxSeen=%d, want 2 and 2", gotCurrent, gotMax)
+	}
+	select {
+	case name := <-startedCh:
+		t.Fatalf("node %s started beyond maxParallel=2", name)
+	default:
+	}
+
+	releaseAll()
+	result := <-done
+	if result.err != nil {
+		t.Fatalf("StartFleet() error = %v", result.err)
+	}
+	t.Cleanup(func() { _ = result.fleet.Stop() })
+	if names := result.fleet.Names(); len(names) != 4 {
+		t.Fatalf("Names() = %v, want 4 nodes", names)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if maxSeen > 2 {
+		t.Fatalf("max concurrent VMs = %d, want <= 2", maxSeen)
+	}
+}
+
+func TestFleetFailureStopsEarlierWaves(t *testing.T) {
+	dir := t.TempDir()
+	qemu := writeQEMUStub(t, dir)
+	opts := func(name string) Options { return fleetTestNodeOptions(dir, qemu, name) }
+	waves := [][]FleetNode{
+		{{Name: "ok1", Options: opts("ok1")}, {Name: "ok2", Options: opts("ok2")}},
+		{{Name: "bad", Options: opts("bad")}},
+	}
+	var mu sync.Mutex
+	pids := make(map[string]int)
+	overrideFleetWaitReady(t, func(_ context.Context, vm *VM) error {
+		name := fleetTestNodeName(vm)
+		mu.Lock()
+		pids[name] = vm.cmd.Process.Pid
+		mu.Unlock()
+		if name == "bad" {
+			return fmt.Errorf("%w: sha256 mismatch", ErrActionsFailed)
+		}
+		return nil
+	})
+
+	fleet, err := StartFleet(context.Background(), waves, 2)
+	if err == nil {
+		t.Fatal("StartFleet() error = nil, want failure")
+	}
+	if fleet != nil {
+		t.Errorf("StartFleet() fleet = %#v, want nil on failure", fleet)
+	}
+	if !errors.Is(err, ErrActionsFailed) {
+		t.Errorf("StartFleet() error = %v, want errors.Is(ErrActionsFailed)", err)
+	}
+	if !strings.Contains(err.Error(), "bad") {
+		t.Errorf("StartFleet() error = %q, want failing node name", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(pids) != 3 {
+		t.Fatalf("started PIDs = %v, want all 3 nodes started", pids)
+	}
+	for name, pid := range pids {
+		if killErr := syscall.Kill(pid, 0); !errors.Is(killErr, syscall.ESRCH) {
+			t.Errorf("node %s PID %d still exists after failed StartFleet: signal error = %v", name, pid, killErr)
+		}
+	}
+}
+
+func TestFleetStopIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	qemu := writeQEMUStub(t, dir)
+	waves := [][]FleetNode{{{Name: "solo", Options: fleetTestNodeOptions(dir, qemu, "solo")}}}
+	overrideFleetWaitReady(t, func(_ context.Context, _ *VM) error { return nil })
+
+	fleet, err := StartFleet(context.Background(), waves, 1)
+	if err != nil {
+		t.Fatalf("StartFleet() error = %v", err)
+	}
+	vm := fleet.VM("solo")
+	if vm == nil {
+		t.Fatal("VM(solo) = nil, want VM")
+	}
+	pid := vm.cmd.Process.Pid
+
+	if err := fleet.Stop(); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if killErr := syscall.Kill(pid, 0); !errors.Is(killErr, syscall.ESRCH) {
+		t.Errorf("PID %d still exists after Stop(): signal error = %v", pid, killErr)
+	}
+	if err := fleet.Stop(); err != nil {
+		t.Fatalf("second Stop() error = %v", err)
+	}
+	if got, want := fleet.Names(), []string{"solo"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Names() = %v, want %v", got, want)
 	}
 }
 

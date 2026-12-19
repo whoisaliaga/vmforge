@@ -397,6 +397,136 @@ func TestRenderNetwork(t *testing.T) {
 	}
 }
 
+func TestRenderExtraNICs(t *testing.T) {
+	input := validVMSpec()
+	opts := validOptions()
+	opts.ExtraNICs = []render.NIC{
+		{MAC: "52:54:00:aa:00:00", Name: "eth1", Address: "10.10.0.10/24"},
+		{MAC: "52:54:00:aa:00:01", Name: "eth2", Address: "10.20.0.11/24"},
+	}
+
+	seed, err := render.Render(input, opts)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	var got renderedNetwork
+	if err := yaml.Unmarshal(seed.NetworkConfig, &got); err != nil {
+		t.Fatalf("network-config is not valid YAML: %v\n%s", err, seed.NetworkConfig)
+	}
+	want := renderedNetwork{
+		Version: 2,
+		Ethernets: map[string]renderedEthernet{
+			"eth0": {DHCP4: true, Match: &renderedEthernetMatch{MACAddress: "52:54:00:12:34:56"}, SetName: "eth0"},
+			"eth1": {
+				Addresses: []string{"10.10.0.10/24"},
+				Match:     &renderedEthernetMatch{MACAddress: "52:54:00:aa:00:00"},
+				SetName:   "eth1",
+			},
+			"eth2": {
+				Addresses: []string{"10.20.0.11/24"},
+				Match:     &renderedEthernetMatch{MACAddress: "52:54:00:aa:00:01"},
+				SetName:   "eth2",
+			},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("network-config = %#v, want %#v", got, want)
+	}
+
+	var raw struct {
+		Ethernets map[string]map[string]any `yaml:"ethernets"`
+	}
+	if err := yaml.Unmarshal(seed.NetworkConfig, &raw); err != nil {
+		t.Fatalf("network-config is not valid YAML: %v", err)
+	}
+	for _, name := range []string{"eth1", "eth2"} {
+		if _, exists := raw.Ethernets[name]["dhcp4"]; exists {
+			t.Errorf("extra interface %s unexpectedly sets dhcp4: %v", name, raw.Ethernets[name])
+		}
+	}
+}
+
+func TestRenderExtraNICValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		nics      []render.NIC
+		wantError string
+	}{
+		{
+			name:      "name starts with digit",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "1eth", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].name",
+		},
+		{
+			name:      "name with uppercase",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "Eth1", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].name",
+		},
+		{
+			name:      "name too long",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "abcdefghijklmnop", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].name",
+		},
+		{
+			name:      "name with hyphen",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "eth-1", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].name",
+		},
+		{
+			name:      "invalid MAC",
+			nics:      []render.NIC{{MAC: "not-a-mac", Name: "eth1", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].mac",
+		},
+		{
+			name:      "MAC with wrong length",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00", Name: "eth1", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].mac",
+		},
+		{
+			name:      "address without prefix",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "eth1", Address: "10.10.0.10"}},
+			wantError: "extraNICs[0].address",
+		},
+		{
+			name:      "IPv6 address",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "eth1", Address: "fd00::10/64"}},
+			wantError: "extraNICs[0].address",
+		},
+		{
+			name:      "invalid address",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "eth1", Address: "10.10.0.999/24"}},
+			wantError: "extraNICs[0].address",
+		},
+		{
+			name:      "management interface name reused",
+			nics:      []render.NIC{{MAC: "52:54:00:aa:00:00", Name: "eth0", Address: "10.10.0.10/24"}},
+			wantError: "extraNICs[0].name",
+		},
+		{
+			name: "duplicate extra interface name",
+			nics: []render.NIC{
+				{MAC: "52:54:00:aa:00:00", Name: "eth1", Address: "10.10.0.10/24"},
+				{MAC: "52:54:00:aa:00:01", Name: "eth1", Address: "10.10.0.11/24"},
+			},
+			wantError: "extraNICs[1].name",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := validOptions()
+			opts.ExtraNICs = tt.nics
+			seed, err := render.Render(validVMSpec(), opts)
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("Render() error = %v, want error containing %q", err, tt.wantError)
+			}
+			if seed.UserData != nil || seed.MetaData != nil || seed.NetworkConfig != nil {
+				t.Errorf("Render() returned partial seed on error: %#v", seed)
+			}
+		})
+	}
+}
+
 func TestRenderRejectsInvalidInput(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -3,15 +3,31 @@ package render
 
 import (
 	"fmt"
+	"net"
+	"regexp"
 
 	"github.com/judainho/vmforge/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 
+var (
+	extraNICNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}$`)
+	macPattern          = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
+	managementNICMAC    = "52:54:00:12:34:56"
+)
+
+// NIC describes one additional static network interface for a VM.
+type NIC struct {
+	MAC     string
+	Name    string
+	Address string // IPv4 CIDR, for example 10.10.0.10/24.
+}
+
 // Options contains build-time values that are not part of the VM specification.
 type Options struct {
 	BuildPublicKey string
 	InstanceID     string
+	ExtraNICs      []NIC
 }
 
 // Seed contains the cloud-init NoCloud seed file contents.
@@ -77,6 +93,9 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 	}
 	if opts.InstanceID == "" {
 		return Seed{}, fmt.Errorf("instance ID is required")
+	}
+	if err := validateExtraNICs(input, opts.ExtraNICs); err != nil {
+		return Seed{}, err
 	}
 
 	users := make([]user, 0, len(input.Users))
@@ -158,11 +177,11 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		UserData: append([]byte("#cloud-config\n"), encodedUserData...),
 		MetaData: encodedMetaData,
 	}
-	if len(input.Network.Interfaces) == 0 {
+	if len(input.Network.Interfaces) == 0 && len(opts.ExtraNICs) == 0 {
 		return seed, nil
 	}
 
-	ethernets := make(map[string]ethernet, len(input.Network.Interfaces))
+	ethernets := make(map[string]ethernet, len(input.Network.Interfaces)+len(opts.ExtraNICs))
 	for _, iface := range input.Network.Interfaces {
 		config := ethernet{}
 		if iface.Mode == "dhcp" {
@@ -173,14 +192,59 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		if len(input.Network.Interfaces) == 1 {
 			// Match the runner NIC's QEMU default MAC address and apply the
 			// interface name declared in the spec instead of a kernel name such as ens3.
-			config.Match = &ethernetMatch{MACAddress: "52:54:00:12:34:56"}
+			config.Match = &ethernetMatch{MACAddress: managementNICMAC}
 			config.SetName = iface.Name
 		}
 		ethernets[iface.Name] = config
+	}
+	for _, nic := range opts.ExtraNICs {
+		ethernets[nic.Name] = ethernet{
+			Addresses: []string{nic.Address},
+			Match:     &ethernetMatch{MACAddress: nic.MAC},
+			SetName:   nic.Name,
+		}
 	}
 	seed.NetworkConfig, err = yaml.Marshal(networkConfig{Version: 2, Ethernets: ethernets})
 	if err != nil {
 		return Seed{}, fmt.Errorf("render network-config: %w", err)
 	}
 	return seed, nil
+}
+
+func validateExtraNICs(input spec.VMSpec, nics []NIC) error {
+	usedNames := make(map[string]struct{}, len(input.Network.Interfaces)+len(nics))
+	for _, iface := range input.Network.Interfaces {
+		usedNames[iface.Name] = struct{}{}
+	}
+	usedMACs := make(map[string]struct{}, len(nics)+1)
+	usedMACs[managementNICMAC] = struct{}{}
+	for i, nic := range nics {
+		prefix := fmt.Sprintf("extraNICs[%d]", i)
+		if !extraNICNamePattern.MatchString(nic.Name) {
+			return fmt.Errorf("%s.name: must match ^[a-z][a-z0-9]{0,14}$", prefix)
+		}
+		if _, exists := usedNames[nic.Name]; exists {
+			return fmt.Errorf("%s.name: must not be duplicated", prefix)
+		}
+		usedNames[nic.Name] = struct{}{}
+		if !macPattern.MatchString(nic.MAC) {
+			return fmt.Errorf("%s.mac: must be a lowercase colon-separated MAC address", prefix)
+		}
+		if _, exists := usedMACs[nic.MAC]; exists {
+			return fmt.Errorf("%s.mac: must not be duplicated", prefix)
+		}
+		usedMACs[nic.MAC] = struct{}{}
+		if err := validateIPv4CIDR(nic.Address); err != nil {
+			return fmt.Errorf("%s.address: %w", prefix, err)
+		}
+	}
+	return nil
+}
+
+func validateIPv4CIDR(value string) error {
+	ip, _, err := net.ParseCIDR(value)
+	if err != nil || ip.To4() == nil {
+		return fmt.Errorf("must be a valid IPv4 CIDR")
+	}
+	return nil
 }
