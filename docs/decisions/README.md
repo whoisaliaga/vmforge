@@ -1,0 +1,32 @@
+# Decisiones técnicas (ADR)
+
+Registro de las decisiones de arquitectura del proyecto (*Architecture Decision Records*).
+Cada archivo documenta una decisión: el contexto que la motivó, qué se eligió y qué consecuencias trae.
+
+## Índice
+
+| ADR | Decisión | Estado |
+|---|---|---|
+| [0001](0001-spike-de-riesgo.md) | Spike de riesgo primero; contrato antes que código | aceptada |
+| [0002](0002-readiness-por-centinela.md) | Readiness por centinela de cloud-init | aceptada |
+| [0003](0003-verificacion-de-puertos.md) | Semántica de verificación de puertos | aceptada |
+| [0004](0004-render-sin-shell.md) | Renderer declarativo, cero shell | aceptada |
+| [0005](0005-linea-base-con-el-mismo-arnes.md) | Línea base con el mismo arnés | aceptada |
+| [0006](0006-reproducible-honesto.md) | "Reproducible" = auditable y re-ejecutable | aceptada |
+| [0007](0007-bucle-de-correccion-acotado.md) | Bucle de corrección acotado | aceptada |
+| [0008](0008-alcance-v1.md) | Alcance v1: v2/v3 fuera | aceptada |
+| [0009](0009-llm-tras-interfaz.md) | LLM tras interfaz `SpecGenerator` | aceptada |
+| [0010](0010-un-solo-test-de-integracion.md) | Un solo test de integración (smoke) | aceptada |
+| [0011](0011-semilla-iso9660-cidata.md) | Semilla cloud-init: ISO9660 `CIDATA` generado por vmforge | aceptada |
+| [0012](0012-verificacion-sin-privilegios.md) | Verificación sin privilegios, por comportamiento | aceptada |
+| [0013](0013-clave-de-build-efimera.md) | Clave de build efímera | aceptada |
+| [0014](0014-puertos-declarados.md) | "Puerto declarado" = `firewall.allow`; allowlist base medida | aceptada |
+
+## Cómo leer un ADR
+
+- **Contexto**: qué problema o incertidumbre motivó la decisión.
+- **Decisión**: qué se hace.
+- **Consecuencias**: qué se gana y qué se pierde.
+- **Alternativas descartadas**: qué se evaluó y por qué no.
+
+Un ADR no se reescribe cuando cambia la decisión: se agrega uno nuevo que la reemplaza.
