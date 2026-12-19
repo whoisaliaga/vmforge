@@ -103,6 +103,12 @@ func RunBuild(ctx context.Context, input spec.VMSpec, opts Options) (result Resu
 		return Result{}, err
 	}
 
+	// Flush guest writes to the virtual disk first: stopping QEMU does not flush the
+	// guest page cache, so packages installed and state written during the build
+	// would be missing from the delivered image even though the live checks passed.
+	if _, err := vm.Run(ctx, "sync"); err != nil {
+		return Result{}, fmt.Errorf("sync guest filesystems before flatten: %w", err)
+	}
 	// Stop writes to the overlay before converting it into a standalone image.
 	_ = vm.Stop()
 	if err := os.MkdirAll(resolved.OutputDir, 0o755); err != nil {
@@ -184,7 +190,10 @@ func RunVerify(ctx context.Context, imagePath string, opts Options) (checks []ve
 		return nil, err
 	}
 
+	// Observe the image as it was delivered: re-applying packages or the firewall
+	// here would mask anything that was not persisted when the image was built.
 	seed, err := render.Render(record.Spec, render.Options{
+		AccessOnly:     true,
 		BuildPublicKey: key.PublicKey,
 		InstanceID:     instanceID,
 	})
