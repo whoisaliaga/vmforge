@@ -47,8 +47,14 @@ type networkConfig struct {
 }
 
 type ethernet struct {
-	DHCP4     bool     `yaml:"dhcp4,omitempty"`
-	Addresses []string `yaml:"addresses,omitempty"`
+	DHCP4     bool           `yaml:"dhcp4,omitempty"`
+	Addresses []string       `yaml:"addresses,omitempty"`
+	Match     *ethernetMatch `yaml:"match,omitempty"`
+	SetName   string         `yaml:"set-name,omitempty"`
+}
+
+type ethernetMatch struct {
+	MACAddress string `yaml:"macaddress"`
 }
 
 // Render validates input and opts, then renders cloud-init seed file contents.
@@ -137,6 +143,12 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 			config.DHCP4 = true
 		} else {
 			config.Addresses = []string{iface.Address}
+		}
+		if len(input.Network.Interfaces) == 1 {
+			// Match the runner NIC's QEMU default MAC address and apply the
+			// interface name declared in the spec instead of a kernel name such as ens3.
+			config.Match = &ethernetMatch{MACAddress: "52:54:00:12:34:56"}
+			config.SetName = iface.Name
 		}
 		ethernets[iface.Name] = config
 	}

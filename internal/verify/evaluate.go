@@ -181,7 +181,7 @@ func Evaluate(input spec.VMSpec, obs Observed, baseline []Listener) []Check {
 		)
 	}
 
-	undeclared := undeclaredListeners(obs.Listeners, declared, baseline)
+	undeclared := undeclaredListeners(obs.Listeners, declared, baselineWithDHCP(input, baseline))
 	observed := "none"
 	if len(undeclared) > 0 {
 		observed = strings.Join(undeclared, ", ")
@@ -283,6 +283,16 @@ func containsString(values []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+func baselineWithDHCP(input spec.VMSpec, baseline []Listener) []Listener {
+	for _, iface := range input.Network.Interfaces {
+		if iface.Mode == "dhcp" {
+			derived := append([]Listener(nil), baseline...)
+			return append(derived, Listener{Port: 68, Proto: "udp", Scope: ScopeAny})
+		}
+	}
+	return baseline
 }
 
 func undeclaredListeners(listeners []Listener, declared map[string]struct{}, baseline []Listener) []string {

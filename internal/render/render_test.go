@@ -38,8 +38,14 @@ type renderedNetwork struct {
 }
 
 type renderedEthernet struct {
-	DHCP4     bool     `yaml:"dhcp4"`
-	Addresses []string `yaml:"addresses"`
+	DHCP4     bool                   `yaml:"dhcp4"`
+	Addresses []string               `yaml:"addresses"`
+	Match     *renderedEthernetMatch `yaml:"match"`
+	SetName   string                 `yaml:"set-name"`
+}
+
+type renderedEthernetMatch struct {
+	MACAddress string `yaml:"macaddress"`
 }
 
 func publicKey(fill byte) string {
@@ -146,7 +152,7 @@ func TestRenderS4Example(t *testing.T) {
 	wantNetwork := renderedNetwork{
 		Version: 2,
 		Ethernets: map[string]renderedEthernet{
-			"eth0": {DHCP4: true},
+			"eth0": {DHCP4: true, Match: &renderedEthernetMatch{MACAddress: "52:54:00:12:34:56"}, SetName: "eth0"},
 		},
 	}
 	if !reflect.DeepEqual(gotNetwork, wantNetwork) {
@@ -279,7 +285,7 @@ func TestRenderNetwork(t *testing.T) {
 			name:       "dhcp",
 			interfaces: []spec.Interface{{Name: "eth0", Mode: "dhcp"}},
 			want: &renderedNetwork{Version: 2, Ethernets: map[string]renderedEthernet{
-				"eth0": {DHCP4: true},
+				"eth0": {DHCP4: true, Match: &renderedEthernetMatch{MACAddress: "52:54:00:12:34:56"}, SetName: "eth0"},
 			}},
 		},
 		{

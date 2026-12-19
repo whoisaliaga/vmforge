@@ -300,6 +300,24 @@ func TestEvaluatePortBaselineAndLoopbackRules(t *testing.T) {
 	})
 }
 
+func TestEvaluateDHCPClientListener(t *testing.T) {
+	input := fullSpec()
+	obs := passingObserved()
+	obs.Listeners = append(obs.Listeners, Listener{Port: 68, Proto: "udp", Scope: "any"})
+
+	check := findCheck(t, Evaluate(input, obs, DefaultBaseline), "port.undeclared")
+	if !check.Passed {
+		t.Fatalf("DHCP client udp/68 was rejected for a DHCP interface: %#v", check)
+	}
+
+	input.Network.Interfaces[0].Mode = "static"
+	input.Network.Interfaces[0].Address = "192.0.2.10/24"
+	check = findCheck(t, Evaluate(input, obs, DefaultBaseline), "port.undeclared")
+	if check.Passed || check.Observed != "udp/68" {
+		t.Fatalf("DHCP client udp/68 was accepted without a DHCP interface: %#v", check)
+	}
+}
+
 func TestEvaluateServiceUnitNaming(t *testing.T) {
 	input := spec.VMSpec{Services: []string{"nginx", "ssh.service", "containerd.service"}}
 	obs := Observed{Services: map[string]ServiceState{

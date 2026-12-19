@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sort"
@@ -20,6 +21,7 @@ const (
 	probeDialTimeout    = 5 * time.Second
 	probeStartTimeout   = 5 * time.Second
 	probeCleanupTimeout = 5 * time.Second
+	defaultDenyBanner   = "vmforge-default-deny"
 )
 
 // VMProber observes a running runner.VM through SSH and QEMU host forwards.
@@ -154,6 +156,36 @@ func (p *VMProber) Reachable(ctx context.Context, proto string, port int) (bool,
 	return true, nil
 }
 
+func probeTCPBanner(ctx context.Context, address, expected string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, probeDialTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", address)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, nil
+	}
+	defer conn.Close()
+	closeOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer closeOnCancel()
+	if err := conn.SetReadDeadline(time.Now().Add(probeDialTimeout)); err != nil {
+		return false, fmt.Errorf("set banner probe deadline: %w", err)
+	}
+
+	banner := make([]byte, len(expected))
+	if _, err := io.ReadFull(conn, banner); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, nil
+	}
+	return string(banner) == expected, nil
+}
+
 // DefaultDenyReachable starts a temporary non-loopback TCP listener on an
 // undeclared forwarded ephemeral port, probes it from the host, and cleans it up.
 func (p *VMProber) DefaultDenyReachable(ctx context.Context, declared []spec.FirewallRule) (reachable bool, returnErr error) {
@@ -163,7 +195,7 @@ func (p *VMProber) DefaultDenyReachable(ctx context.Context, declared []spec.Fir
 	}
 	pidPath := fmt.Sprintf("/tmp/vmforge-default-deny-%d.pid", port)
 	script := fmt.Sprintf(
-		`import os,socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",%d)); s.listen(); f=open("%s","w"); f.write(str(os.getpid())); f.close(); time.sleep(30)`,
+		`import os,socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",%d)); s.listen(); f=open("%s","w"); f.write(str(os.getpid())); f.close(); s.settimeout(30); c,_=s.accept(); c.sendall(b"`+defaultDenyBanner+`"); c.close()`,
 		port, pidPath,
 	)
 	startCommand := "nohup python3 -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
@@ -191,7 +223,12 @@ func (p *VMProber) DefaultDenyReachable(ctx context.Context, declared []spec.Fir
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return p.Reachable(ctx, "tcp", port)
+	hostPort, ok := p.hostForwards[port]
+	if !ok {
+		return false, fmt.Errorf("no host forward for guest port %d", port)
+	}
+	address := net.JoinHostPort(p.sshHost, strconv.Itoa(hostPort))
+	return probeTCPBanner(ctx, address, defaultDenyBanner)
 }
 
 func (p *VMProber) defaultDenyPort(declared []spec.FirewallRule) (int, error) {
