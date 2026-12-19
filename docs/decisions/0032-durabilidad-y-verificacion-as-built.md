@@ -1,6 +1,6 @@
 # ADR-0032 — Imágenes entregadas: durabilidad (`sync`) y verificación «tal como salió»
 
-**Estado:** aceptada (puntos 1 y 2) · 2026-12-19 · el punto 3 queda **pendiente de decisión del usuario**
+**Estado:** aceptada (puntos 1, 2 y 3) · 2026-12-19 · el punto 3 fue **decidido por el usuario**: «Sí, automático en cada build»
 **Evidencia:** medición con VM real (3 de 3) y test RED→GREEN con VM real.
 
 ## Contexto
@@ -24,10 +24,9 @@ En topologías el mismo defecto apareció como archivos de 0 bytes extraídos po
 2. **`verify` observa la imagen tal como se entregó** (v1 y topologías): arranca un overlay nuevo con un seed de
    solo acceso (`AccessOnly`: usuarios, clave nueva, red e intérprete; sin paquetes, sin archivos de rol, sin
    acciones, sin re-aplicar el firewall). Lo que no está persistido en la imagen se ve como fallo.
-3. **(Pendiente de decisión)** Hoy un build solo verifica la VM *viva*; la imagen final se comprueba únicamente
-   si el usuario ejecuta `verify`. La garantía fuerte sería que `build` termine con un arranque «as-built» de
-   la imagen aplanada y que `verified` exija ambos resultados. Costo estimado: ~25 s más por VM (un segundo
-   arranque). Alternativa: dejarlo como paso explícito (`verify`) y avisarlo en la salida de `build`.
+3. **`build` termina con un arranque «as-built» de la imagen aplanada y `verified` exige ambos resultados** (la VM
+   viva y la imagen entregada), tanto en v1 como en topologías. Costo estimado: ~25 s más por VM (un segundo
+   arranque), a medir. El manifest registra los checks as-built por separado de los de la VM viva.
 
 ## Consecuencias
 
