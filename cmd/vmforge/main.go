@@ -1,17 +1,24 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/judainho/vmforge/internal/manifest"
+	"github.com/judainho/vmforge/internal/pipeline"
 	"github.com/judainho/vmforge/internal/policy"
 	"github.com/judainho/vmforge/internal/spec"
+	"github.com/judainho/vmforge/internal/verify"
 	"github.com/spf13/cobra"
 )
 
-var errValidation = errors.New("spec validation failed")
+var (
+	errValidation   = errors.New("spec validation failed")
+	errVerification = errors.New("verification failed")
+)
 
 func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
@@ -26,27 +33,9 @@ func newRootCommand() *cobra.Command {
 		Short: "Validate a VM spec against its schema and security policies",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			data, err := os.ReadFile(args[0])
-			if err != nil {
-				return fmt.Errorf("read spec: %w", err)
+			if _, err := loadValidSpec(args[0], cmd.ErrOrStderr()); err != nil {
+				return err
 			}
-
-			parsed, parseErrors := spec.Parse(data)
-			if len(parseErrors) > 0 {
-				printValidationErrors(cmd.ErrOrStderr(), parseErrors)
-				return errValidation
-			}
-			if validationErrors := spec.Validate(parsed); len(validationErrors) > 0 {
-				printValidationErrors(cmd.ErrOrStderr(), validationErrors)
-				return errValidation
-			}
-			if violations := policy.Default().Check(parsed); len(violations) > 0 {
-				for _, violation := range violations {
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s (rule: %s)\n", violation.Field, violation.Message, violation.Rule)
-				}
-				return errValidation
-			}
-
 			fmt.Fprintln(cmd.OutOrStdout(), "OK")
 			return nil
 		},
@@ -55,8 +44,35 @@ func newRootCommand() *cobra.Command {
 	build := &cobra.Command{
 		Use:   "build [description]",
 		Short: "Generate, build, and verify a VM image",
-		Args:  cobra.MaximumNArgs(1),
-		RunE:  notImplemented,
+		Args: func(cmd *cobra.Command, args []string) error {
+			from, _ := cmd.Flags().GetString("from")
+			if from != "" {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.MaximumNArgs(1)(cmd, args)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			from, _ := cmd.Flags().GetString("from")
+			if from == "" {
+				return notImplemented(cmd, args)
+			}
+			input, err := loadValidSpec(from, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			result, err := pipeline.RunBuild(cmd.Context(), input, pipeline.Options{})
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "image: %s\n", result.ImagePath)
+			fmt.Fprintf(cmd.OutOrStdout(), "manifest: %s\n", result.ManifestPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "verified: %t\n", result.Verified)
+			printCheckSummary(cmd.OutOrStdout(), result.Checks)
+			if !result.Verified {
+				return errVerification
+			}
+			return nil
+		},
 	}
 	build.Flags().String("from", "", "build from an existing spec file")
 
@@ -66,11 +82,22 @@ func newRootCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE:  notImplemented,
 	}
-	verify := &cobra.Command{
+	verifyCommand := &cobra.Command{
 		Use:   "verify <image>",
 		Short: "Re-run verification against a VM image",
 		Args:  cobra.ExactArgs(1),
-		RunE:  notImplemented,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			checks, err := pipeline.RunVerify(cmd.Context(), args[0], pipeline.Options{})
+			if err != nil {
+				return err
+			}
+			verified := printCheckSummary(cmd.OutOrStdout(), checks)
+			fmt.Fprintf(cmd.OutOrStdout(), "verified: %t\n", verified)
+			if !verified {
+				return errVerification
+			}
+			return nil
+		},
 	}
 	eval := &cobra.Command{
 		Use:   "eval",
@@ -79,15 +106,64 @@ func newRootCommand() *cobra.Command {
 		RunE:  notImplemented,
 	}
 	eval.Flags().String("suite", "", "directory containing evaluation prompts")
-	manifest := &cobra.Command{
+	manifestCommand := &cobra.Command{
 		Use:   "manifest <image>",
 		Short: "Print the audit report for a VM image",
 		Args:  cobra.ExactArgs(1),
-		RunE:  notImplemented,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			record, err := manifest.Load(manifest.PathForImage(args[0]))
+			if err != nil {
+				return err
+			}
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(record); err != nil {
+				return fmt.Errorf("print manifest: %w", err)
+			}
+			return nil
+		},
 	}
 
-	root.AddCommand(validate, build, generateSpec, verify, eval, manifest)
+	root.AddCommand(validate, build, generateSpec, verifyCommand, eval, manifestCommand)
 	return root
+}
+
+func loadValidSpec(path string, stderr io.Writer) (spec.VMSpec, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return spec.VMSpec{}, fmt.Errorf("read spec: %w", err)
+	}
+	parsed, parseErrors := spec.Parse(data)
+	if len(parseErrors) > 0 {
+		printValidationErrors(stderr, parseErrors)
+		return spec.VMSpec{}, errValidation
+	}
+	if validationErrors := spec.Validate(parsed); len(validationErrors) > 0 {
+		printValidationErrors(stderr, validationErrors)
+		return spec.VMSpec{}, errValidation
+	}
+	if violations := policy.Default().Check(parsed); len(violations) > 0 {
+		for _, violation := range violations {
+			fmt.Fprintf(stderr, "%s: %s (rule: %s)\n", violation.Field, violation.Message, violation.Rule)
+		}
+		return spec.VMSpec{}, errValidation
+	}
+	return parsed, nil
+}
+
+func printCheckSummary(output io.Writer, checks []verify.Check) bool {
+	passed := 0
+	failed := 0
+	for _, check := range checks {
+		if check.Passed {
+			passed++
+			continue
+		}
+		failed++
+		fmt.Fprintf(output, "failed: %s\n  expected: %s\n  observed: %s\n", check.ID, check.Expected, check.Observed)
+	}
+	fmt.Fprintf(output, "checks: %d passed, %d failed\n", passed, failed)
+	return failed == 0
 }
 
 func notImplemented(cmd *cobra.Command, _ []string) error {
@@ -106,7 +182,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	root.SetErr(stderr)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
-		if !errors.Is(err, errValidation) {
+		if !errors.Is(err, errValidation) && !errors.Is(err, errVerification) {
 			fmt.Fprintln(stderr, err)
 		}
 		return 1

@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/judainho/vmforge/internal/manifest"
+	"github.com/judainho/vmforge/internal/verify"
 )
 
 const cliValidSpec = `name: web-deploy
@@ -72,6 +76,52 @@ func TestValidateCommandReadError(t *testing.T) {
 	}
 }
 
+func TestManifestCommand(t *testing.T) {
+	dir := t.TempDir()
+	imagePath := filepath.Join(dir, "web.qcow2")
+	want := manifest.Manifest{
+		Version:     1,
+		ImagePath:   imagePath,
+		ImageSHA256: "image-sha",
+		Verified:    false,
+		Checks: []verify.Check{{
+			ID: "svc.nginx.service", Kind: "service",
+			Expected: "active", Observed: "inactive", Passed: false,
+		}},
+	}
+	if err := manifest.Save(manifest.PathForImage(imagePath), want); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	gotCode := run([]string{"manifest", imagePath}, &stdout, &stderr)
+	if gotCode != 0 || stderr.String() != "" {
+		t.Fatalf("run(manifest) = code %d, stderr %q; want code 0 and empty stderr", gotCode, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "{\n  \"version\": 1,") {
+		t.Errorf("manifest output is not indented JSON: %q", stdout.String())
+	}
+	var got manifest.Manifest
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("manifest output is invalid JSON: %v", err)
+	}
+	if got.Version != want.Version || got.ImagePath != want.ImagePath || got.ImageSHA256 != want.ImageSHA256 || got.Verified != want.Verified || len(got.Checks) != 1 || got.Checks[0] != want.Checks[0] {
+		t.Errorf("manifest output = %#v, want %#v", got, want)
+	}
+}
+
+func TestVerifyCommandRequiresManifest(t *testing.T) {
+	imagePath := filepath.Join(t.TempDir(), "image.qcow2")
+	var stdout, stderr bytes.Buffer
+	gotCode := run([]string{"verify", imagePath}, &stdout, &stderr)
+	if gotCode != 1 || stdout.String() != "" {
+		t.Fatalf("run(verify without manifest) = code %d, stdout %q", gotCode, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "load manifest") || !strings.Contains(stderr.String(), manifest.PathForImage(imagePath)) {
+		t.Fatalf("run(verify without manifest) stderr = %q, want manifest path and load error", stderr.String())
+	}
+}
+
 func TestStubCommandsReturnNotImplemented(t *testing.T) {
 	tests := []struct {
 		name string
@@ -79,11 +129,8 @@ func TestStubCommandsReturnNotImplemented(t *testing.T) {
 		want string
 	}{
 		{name: "build prompt", args: []string{"build", "Ubuntu with Nginx"}, want: "build: not implemented\n"},
-		{name: "build from spec", args: []string{"build", "--from", "spec.yaml"}, want: "build: not implemented\n"},
 		{name: "spec", args: []string{"spec", "Ubuntu with Nginx"}, want: "spec: not implemented\n"},
-		{name: "verify", args: []string{"verify", "image.qcow2"}, want: "verify: not implemented\n"},
 		{name: "eval", args: []string{"eval", "--suite", "prompts/"}, want: "eval: not implemented\n"},
-		{name: "manifest", args: []string{"manifest", "image.qcow2"}, want: "manifest: not implemented\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

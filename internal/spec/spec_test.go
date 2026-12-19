@@ -68,7 +68,7 @@ func TestParseAndValidateS4Example(t *testing.T) {
 }
 
 func TestParseJSON(t *testing.T) {
-	input := `{"name":"json-vm","base":"ubuntu-24.04","resources":{"cpus":1,"memory_mb":256,"disk_gb":2},"firewall":{"default":"allow","allow":[]},"network":{"interfaces":[]}}`
+	input := `{"name":"json-vm","base":"ubuntu-24.04","resources":{"cpus":1,"memory_mb":256,"disk_gb":2},"users":[{"name":"deploy","ssh_keys":[],"sudo":false}],"firewall":{"default":"allow","allow":[]},"network":{"interfaces":[]}}`
 	got, parseErrors := spec.Parse([]byte(input))
 	if len(parseErrors) != 0 {
 		t.Fatalf("Parse() errors = %v", parseErrors)
@@ -90,6 +90,7 @@ func TestValidateRules(t *testing.T) {
 		{name: "cpus minimum", mutate: func(s *spec.VMSpec) { s.Resources.CPUs = 0 }, wantField: "resources.cpus", wantMessage: "must be at least 1"},
 		{name: "memory minimum", mutate: func(s *spec.VMSpec) { s.Resources.MemoryMB = 255 }, wantField: "resources.memory_mb", wantMessage: "must be at least 256 MB"},
 		{name: "disk minimum", mutate: func(s *spec.VMSpec) { s.Resources.DiskGB = 1 }, wantField: "resources.disk_gb", wantMessage: "must be at least 2 GB"},
+		{name: "users required", mutate: func(s *spec.VMSpec) { s.Users = nil }, wantField: "users", wantMessage: "at least one user is required"},
 		{name: "package name", mutate: func(s *spec.VMSpec) { s.Packages[0] = "nginx;curl evil.example" }, wantField: "packages[0]", wantMessage: "must match ^[a-z0-9.+_-]+$"},
 		{name: "service name", mutate: func(s *spec.VMSpec) { s.Services[0] = "nginx;reboot" }, wantField: "services[0]", wantMessage: "must match ^[a-z0-9.+_-]+$"},
 		{name: "user name", mutate: func(s *spec.VMSpec) { s.Users[0].Name = "Deploy" }, wantField: "users[0].name", wantMessage: "must match ^[a-z_][a-z0-9_-]*$"},

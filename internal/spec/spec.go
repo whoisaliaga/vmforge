@@ -138,6 +138,9 @@ func Validate(input VMSpec) []ValidationError {
 	validateUniqueNames(input.Packages, "packages", packageNamePattern, add)
 	validateUniqueNames(input.Services, "services", packageNamePattern, add)
 
+	if len(input.Users) == 0 {
+		add("users", "at least one user is required")
+	}
 	userNames := make(map[string]struct{}, len(input.Users))
 	for i, user := range input.Users {
 		prefix := fmt.Sprintf("users[%d]", i)
