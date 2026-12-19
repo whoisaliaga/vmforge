@@ -176,8 +176,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T6 — `internal/runner`: QEMU/KVM headless, `WaitReady` con centinela, timeout. Linked: S12(2), A1. Route: gentle-ai-worker. Status: done (evidencia D12; commit dcb574e).
 - T7 — `internal/verify`: checks derivados de la spec (servicios, usuarios, puertos declarados, firewall, ssh). Linked: S6, A2. Route: gentle-ai-worker. Status: done (evidencia D13; commit 85ab948).
 - T8 — `internal/manifest` + `internal/pipeline` (sin LLM) + CLI `build --from` / `verify <imagen>` / `manifest <imagen>` offline. Linked: S7, S9, A5, S14. Route: gentle-ai-worker. Status: done (evidencia D15; commit 6762275).
-- T9 — `internal/llm`: `SpecGenerator` + Claude tool use + bucle de corrección con validación seca y cap. Linked: S3, S12(1,3), A6, A8. Route: gentle-ai-worker. Status: in_progress.
-- T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: inline. Status: pending.
+- T9 — `internal/llm`: `SpecGenerator` + Claude tool use + bucle de corrección con validación seca y cap. Linked: S3, S12(1,3), A6, A8. Route: gentle-ai-worker. Status: done (evidencia D17; commit 5e6c3ed).
+- T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: gentle-ai-worker. Status: in_progress.
 - T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: inline. Status: pending.
 - T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: inline. Status: pending.
 
@@ -387,6 +387,10 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D17 (2026-12-19) — T9 cerrado (gentle-ai-worker): `internal/llm` (`SpecGenerator` interfaz angosta + `FeedbackItem` estructurado, Claude con tool use `submit_vm_spec` y schema JSON de VMSpec + decodificación estricta, modelo configurable `--model`/`VMFORGE_MODEL` default `claude-sonnet-5-5` del SDK v1.84.0, API key por `ANTHROPIC_API_KEY`, fake determinista), `pipeline.RunPrompt` (3 intentos totales ADR-0018, validación seca previa, sin rebuild si la spec no cambió, feedback de checks), CLI `spec` y `build "<prompt>"` funcionales. `go test ./...`: 10 paquetes OK; vet limpio. Commit 5e6c3ed.
+
+D18 (2026-12-19) — ADR-0019: evaluación con suite `prompts/NN-slug.yaml` (prompt + spec de referencia), ambos brazos verificados contra los mismos checks; brazo base con usuario root-capaz temporal en su VM; métricas y tabla comparativa.
 
 D15 (2026-12-19) — T8 cerrado (gentle-ai-worker): `internal/manifest` (S7, JSON atomic, `PathForImage`=`<img>.manifest.json`, `SHA256File`), `internal/pipeline` (`RunBuild`: validación+política, clave ed25519 efímera 0600, forwards tcp/udp por allow + deny-probe, build→runner→verify, versiones de paquetes, flatten a `<out>/<name>.qcow2`, manifest; `RunVerify` offline con overlay sobre la imagen y clave nueva), CLI `build --from` / `verify` / `manifest` funcionales (exit 1 si la verificación falla), spec exige ≥1 usuario. `go test ./...`: 9 paquetes OK; vet limpio. Commit 6762275.
 

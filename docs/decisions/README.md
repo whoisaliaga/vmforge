@@ -25,6 +25,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0016](0016-imagen-base-pineada.md) | Imagen base pineada a URL fechada + caché SHA-256 | aceptada |
 | [0017](0017-spec-requiere-usuario.md) | La VMSpec debe declarar al menos un usuario | aceptada |
 | [0018](0018-bucle-correccion-semantica.md) | Bucle de corrección: 3 intentos totales | aceptada |
+| [0019](0019-evaluacion-suite-referencia.md) | Evaluación: suite con spec de referencia, ambos brazos bajo el mismo contrato | aceptada |
 
 ## Cómo leer un ADR
 
