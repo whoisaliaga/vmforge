@@ -152,6 +152,7 @@ const planSystemInstructions = `You plan declarative VM deployments for vmforge.
 Choose exactly one function tool:
 - Call submit_topology when the request uses curated catalog roles, multiple nodes, replicated nodes, or an isolated virtual network. Roles MUST be names from the catalog summary below. Pass role parameters in params only as declared by the catalog; validation happens later.
 - Call submit_vm_spec for one ordinary Ubuntu 24.04 server described by packages, services, users, and firewall rules. Use at least one user, leave ssh_keys empty unless the user supplied real public keys, and use a deny-by-default firewall.
+- A single-VM spec installs packages with their default configuration and cannot write configuration files. If the request needs anything beyond packages, services, users, and firewall ports (TLS certificates or HTTPS, virtual hosts, application code or repositories, custom service settings), no spec can satisfy it: call report_unsupported instead of submitting a spec that cannot pass verification.
 - Call report_unsupported when no catalog role or single-VM spec can satisfy the request. Provide a concrete reason and the closest existing catalog roles. NEVER invent a role, a package source, or a command.
 The catalog summary follows; it is identical across calls to maximize provider cache hits.`
 
