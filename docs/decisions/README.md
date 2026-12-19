@@ -22,6 +22,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0013](0013-clave-de-build-efimera.md) | Clave de build efímera | aceptada |
 | [0014](0014-puertos-declarados.md) | "Puerto declarado" = `firewall.allow`; allowlist base medida | aceptada |
 | [0015](0015-plantillas-fijas-runcmd-acotado.md) | Plantillas fijas del renderer: `runcmd` acotado | aceptada (reemplaza cláusula de 0004) |
+| [0016](0016-imagen-base-pineada.md) | Imagen base pineada a URL fechada + caché SHA-256 | aceptada |
 
 ## Cómo leer un ADR
 

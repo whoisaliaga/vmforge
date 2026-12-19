@@ -171,8 +171,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T1 — Spike de boot: imagen cloud Ubuntu 24.04, semilla cloud-init, KVM; medir readiness (centinela boot-finished), puertos stock, método de semilla. Linked: S11, S12(fase 2), A1, A9. Route: inline. Status: done (evidencia D5).
 - T2 — `docs/verification.md`: clases de check, allowlist base, definición de "verificada", arnés de línea base. Linked: S6, S10, A2, A4. Route: inline. Status: done (evidencia D6).
 - T3 — Esqueleto Go: `cmd/vmforge`, `internal/spec` (tipos + validación + `^[a-z0-9.+_-]+$`), `internal/policy`. Linked: S4, S5, S9, S12(0,4), A3, A7, A8. Route: gentle-ai-worker. Status: done (evidencia D7; commit e82840a).
-- T4 — `internal/render`: cloud-init declarativo, cero `runcmd`. Linked: S4, S5, A3. Route: gentle-ai-worker. Status: in_progress.
-- T5 — `internal/build`: cache de base + SHA-256, overlay qcow2, semilla. Linked: S4, S12(2), S13. Route: inline. Status: pending.
+- T4 — `internal/render`: cloud-init declarativo, cero `runcmd`. Linked: S4, S5, A3. Route: gentle-ai-worker. Status: done (evidencia D9; commit 554654e).
+- T5 — `internal/build`: cache de base + SHA-256, overlay qcow2, semilla. Linked: S4, S12(2), S13. Route: gentle-ai-worker. Status: in_progress.
 - T6 — `internal/runner`: QEMU/KVM headless, `WaitReady` con centinela, timeout. Linked: S12(2), A1. Route: inline. Status: pending.
 - T7 — `internal/verify`: checks derivados de la spec (servicios, usuarios, puertos declarados, firewall, ssh). Linked: S6, A2. Route: inline. Status: pending.
 - T8 — `internal/manifest` + `vmforge verify <imagen>` / `vmforge manifest <imagen>` offline. Linked: S7, S9, A5. Route: inline. Status: pending.
@@ -387,6 +387,10 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D9 (2026-12-19) — T4 cerrado (gentle-ai-worker): `internal/render` (Render con Options{BuildPublicKey,InstanceID} y Seed{UserData,MetaData,NetworkConfig}) — user-data declarativo, `runcmd` acotado a plantillas fijas ufw, inyección de clave de build, sudo true/false, network-config v2; `spec.Name` validado como DNS label (`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`); `spec.ValidSSHPublicKey` exportado. `go test ./...`: 4 paquetes OK; vet limpio.
+
+D10 (2026-12-19) — ADR-0016: base `ubuntu-24.04` pineada a URL fechada `https://cloud-images.ubuntu.com/noble/20261215/noble-server-cloudimg-amd64.img` (verificada 200 y mismo content-length) con SHA-256 8b30889c…; caché local con verificación.
 
 D8 (2026-12-19) — ADR-0015 (supersede parcial de 0004): en la imagen cloud `ufw` está instalado y `ufw.service` enabled, `ufw.conf` trae `ENABLED=no` y `DEFAULT_INPUT_POLICY="DROP"`. El renderer puede emitir `runcmd` sólo con plantillas fijas y valores tipados (puerto int, proto enum); nunca texto libre de la spec.
 
