@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,5 +17,22 @@ func TestExampleSpecsValidate(t *testing.T) {
 				t.Fatalf("run(validate %s) = code %d, stdout %q, stderr %q; want 0, %q, empty stderr", path, gotCode, stdout.String(), stderr.String(), "OK\n")
 			}
 		})
+	}
+}
+
+func TestExampleTopologyValidatesThroughCLI(t *testing.T) {
+	path := filepath.Join("..", "..", "examples", "lab-exporters.yaml")
+	var stdout, stderr bytes.Buffer
+	gotCode := run([]string{"validate", path}, &stdout, &stderr)
+	if gotCode != 0 || stderr.String() != "" {
+		t.Fatalf("run(validate %s) = code %d, stderr %q; want 0 and empty stderr", path, gotCode, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "OK\n") {
+		t.Fatalf("validate topology stdout = %q, want leading OK", stdout.String())
+	}
+	for _, fragment := range []string{"lab-exporters", "nodes: 2", "networks: 1", "cpus: 2", "memory_mb: 2048"} {
+		if !strings.Contains(stdout.String(), fragment) {
+			t.Errorf("validate topology stdout = %q, want fragment %q", stdout.String(), fragment)
+		}
 	}
 }

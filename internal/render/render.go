@@ -31,6 +31,12 @@ type Options struct {
 	InstanceID     string
 	ExtraNICs      []NIC
 	Role           *RoleArtifacts
+	// AccessOnly renders a verification-only seed: hostname, users, build
+	// key, network-config and the actions interpreter are kept, but packages
+	// are omitted, no role files are written, and actions.json has an empty
+	// actions list so the interpreter still writes actions.ok. The existing
+	// image keeps installed packages, services, and firewall state.
+	AccessOnly bool
 }
 
 // Seed contains the cloud-init NoCloud seed file contents.
@@ -132,10 +138,12 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		firewallRules = append(firewallRules, FirewallRule{Port: rule.Port, Proto: rule.Proto})
 	}
 	actions := make([]Action, 0, 1)
-	if opts.Role != nil {
-		actions = append(actions, opts.Role.Actions...)
+	if !opts.AccessOnly {
+		if opts.Role != nil {
+			actions = append(actions, opts.Role.Actions...)
+		}
+		actions = append(actions, FirewallApply{Do: "firewall_apply", Default: input.Firewall.Default, Allow: firewallRules})
 	}
-	actions = append(actions, FirewallApply{Do: "firewall_apply", Default: input.Firewall.Default, Allow: firewallRules})
 	actionsDocument := ActionsDocument{Actions: actions}
 	if err := actionsDocument.Validate(); err != nil {
 		return Seed{}, fmt.Errorf("render actions: %w", err)
@@ -156,7 +164,7 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 			Content:     string(actionsJSON),
 		},
 	}
-	if opts.Role != nil {
+	if !opts.AccessOnly && opts.Role != nil {
 		for _, file := range opts.Role.Files {
 			writeFiles = append(writeFiles, writeFile{
 				Path:        file.Path,
@@ -167,7 +175,10 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 	}
 	runCmd := [][]string{{ActionsInterpreterPath, ActionsDocumentPath}}
 
-	packages := mergePackages(input.Packages, opts.Role)
+	var packages []string
+	if !opts.AccessOnly {
+		packages = mergePackages(input.Packages, opts.Role)
+	}
 	encodedUserData, err := yaml.Marshal(userData{
 		Hostname:        input.Name,
 		DisableRoot:     true,

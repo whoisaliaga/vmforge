@@ -16,6 +16,9 @@ go build ./cmd/vmforge
 # Validación local: no usa LLM ni arranca una VM.
 ./vmforge validate examples/smoke.yaml
 
+# Validación de una topología multi-VM (catálogo, expansión, enlaces y presupuesto del host).
+./vmforge validate examples/lab-exporters.yaml
+
 # Generación, build y verificación a partir de un prompt.
 export LLM_API_KEY="..."
 ./vmforge build "Servidor Ubuntu con Nginx, Docker, usuario deploy con SSH solo por llave y firewall que solo permita 22 y 443"
@@ -25,9 +28,12 @@ Para construir sin llamar al LLM, usando la spec mínima del smoke:
 
 ```bash
 ./vmforge build --from examples/smoke.yaml
+
+# Topología multi-VM sin LLM: escribe <salida>/<topología>/<nodo>.qcow2 y manifest.json.
+./vmforge build --from examples/lab-exporters.yaml
 ```
 
-Las imágenes y manifests se escriben por defecto en el directorio actual.
+Las imágenes y manifests se escriben por defecto en el directorio actual. En v1 la salida es `<imagen>.qcow2` + `<imagen>.qcow2.manifest.json`; en topologías es un directorio `<salida>/<topología>/` con una imagen por nodo y `manifest.json` (ver «Topologías multi-VM»).
 
 ## Requisitos
 
@@ -78,7 +84,10 @@ flowchart TD
 | `internal/runner` | QEMU/KVM o TCG, port-forwards, readiness de cloud-init y cliente SSH. |
 | `internal/verify` | Derivación y ejecución de checks de paquetes, usuarios, servicios, puertos, firewall, SSH y red. |
 | `internal/manifest` | Persistencia y carga del reporte de auditoría, hashes y resultados. |
-| `internal/pipeline` | Orquestación de build, verificación offline, claves efímeras y bucle de corrección. |
+| `internal/pipeline` | Orquestación de build, verificación offline, topologías y claves efímeras. |
+| `internal/catalog` | Catálogo curado de roles embebido (paquetes, acciones tipadas, puertos, checks). |
+| `internal/topology` | Parseo/validación de topologías, expansión de `count` con IPs/MACs deterministas, enlaces `provides`/`requires` y olas de arranque. |
+| `internal/network` | Conmutador L2 en userspace sobre loopback para las redes aisladas de topología. |
 | `internal/llm` | Interfaces `SpecGenerator`/`ScriptGenerator`, cliente HTTP OpenAI-compatible, function calling, uso y precios. |
 | `internal/eval` | Suite de prompts, brazos vmforge/baseline y métricas comparativas. |
 
@@ -104,8 +113,14 @@ Tras `go build ./cmd/vmforge`, los comandos se ejecutan como `./vmforge` desde l
 # Reejecuta los checks usando <imagen>.manifest.json, sin LLM.
 ./vmforge verify smoke.qcow2
 
-# Imprime el manifest JSON asociado a la imagen.
+# Reejecuta offline una topología completa desde su directorio (manifest v2 + imágenes).
+./vmforge verify lab-exporters/
+
+# Imprime el manifest JSON asociado a la imagen v1.
 ./vmforge manifest smoke.qcow2
+
+# Resume el manifest v2 de una topología (nodos, hashes, roles, redes, tiempos y checks).
+./vmforge manifest lab-exporters/
 
 # Ejecuta los dos brazos de evaluación y muestra la tabla comparativa.
 ./vmforge eval --suite prompts/
@@ -119,9 +134,47 @@ Flags disponibles:
 | `build` | `--from <archivo>` selecciona una spec existente; `--model <modelo>` selecciona el LLM para la forma con prompt. |
 | `spec` | `--model <modelo>`. |
 | `eval` | `--suite <directorio>` (obligatorio) y `--model <modelo>` para ambos brazos. |
-| `validate`, `verify`, `manifest` | Sin flags propios. |
+| `validate`, `verify`, `manifest` | Sin flags propios; detectan v1 (spec/imagen) o topología por el archivo o directorio. |
 
-`verify` exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+`verify` exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`; si recibe un directorio, usa el `manifest.json` v2 de la topología. `manifest` imprime el JSON del manifest v1 y un resumen legible del manifest v2. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+
+### Topologías multi-VM (v2)
+
+Una topología declara redes aisladas y nodos que usan roles del catálogo curado. Cada nodo se expande con IPs estáticas y MACs deterministas; `count` replica un nodo como `<nombre>-1`, `<nombre>-2`, etc. El ejemplo completo [`examples/lab-exporters.yaml`](examples/lab-exporters.yaml) despliega dos `node-exporter` en la red `lab`:
+
+```yaml
+name: lab-exporters
+networks:
+  - name: lab
+    kind: isolated
+    cidr: 10.10.0.0/24
+nodes:
+  - name: exporter
+    role: node-exporter
+    count: 2
+    resources: { cpus: 1, memory_mb: 1024, disk_gb: 5 }
+    networks: [lab]
+```
+
+- `provides: [{name, via}]`: un rol declara qué capacidad ofrece y por qué puerto expuesto (`via` referencia un `expose.name` del mismo rol).
+- `requires: [capacidad]`: otro rol declara qué capacidad necesita; la topología exige que compartan red y el verificador deriva un check TCP `reach` desde el consumidor hacia la IP del proveedor.
+
+Comportamiento por comando para topologías:
+
+- `validate <topologia.yaml>`: parseo estricto, validación contra el catálogo embebido, expansión, derivación de enlaces y compuerta de presupuesto del host (`policy.ReadHost` + `CheckTopology`) sin arrancar ninguna VM. Imprime `OK` y una línea resumen (`topology`, nodos, redes, CPUs y MB totales) o los errores estructurados por stderr con salida 1.
+- `build --from <topologia.yaml>`: valida, arranca todos los nodos por olas, verifica los checks v1 prefijados por nodo, los checks de rol y los `reach` entre nodos, aplana cada nodo y escribe el manifest `version: 2`. Imprime el directorio de la topología, el manifest, `verified`, la ruta de imagen de cada nodo, el número de checks y cada check fallido con `expected`/`observed`; sale con 0 solo si `verified` es true. Los errores van a stderr.
+- `verify <directorio>`: re-verificación offline desde las imágenes guardadas. Comprueba primero el SHA-256 de cada imagen contra el manifest (si no coincide, falla nombrando el nodo sin arrancar QEMU), re-expande la topología con el catálogo embebido y falla con `catalog changed` si cambió la versión de un rol o una fuente pinneada, y luego arranca overlays nuevos con semillas **access-only**: se conservan hostname, usuarios, clave de build nueva, `network-config` con las mismas MAC/IP y el intérprete, pero no se reinstalan paquetes, no se reescriben archivos de rol y `actions.json` queda vacío (el intérprete aún escribe `actions.ok`). Así se observa la imagen tal como se construyó, sin re-descargar artefactos ni enmascarar drift; el firewall persiste en la imagen. No escribe nada dentro del directorio de la topología.
+- `manifest <directorio>`: imprime un resumen legible con nombre, nodos e `image_sha256`, roles, redes, `verified`, tiempos y recuento de checks. Para imágenes v1 mantiene el JSON.
+
+Layout de salida de una topología:
+
+```text
+<salida>/<topología>/
+  <nodo>.qcow2        # una imagen independiente por nodo expandido
+  manifest.json       # version: 2 (topología, expansión, enlaces, catálogo, checks, tiempos)
+```
+
+Las imágenes de topología son qcow2 **sin comprimir**, igual que v1. La compresión `zstd` (`CompressImages`) está apagada por defecto y solo se activa por la API de `pipeline.TopologyOptions` cuando la salida vive en un disco chico o en RAM; `verify` offline funciona con imágenes planas o comprimidas con zstd.
 
 ### Tokens y costo
 
@@ -171,8 +224,12 @@ El contrato completo, incluida la allowlist base y la semántica de puertos, est
 # Suite rápida: unitarios, golden files y mocks; no requiere KVM ni API.
 go test ./...
 
-# Único test de integración real: descarga/reutiliza la base y arranca QEMU.
+# Test de integración real: descarga/reutiliza la base y arranca QEMU.
 VMFORGE_SMOKE=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run Smoke -v
+
+# Smokes reales de red y de topología multi-VM (incluyen verify offline).
+VMFORGE_SMOKE_NET=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run SmokeNet -v
+VMFORGE_SMOKE_TOPOLOGY=1 VMFORGE_CACHE_DIR="$HOME/.cache/vmforge" go test ./internal/pipeline -run SmokeTopology -v
 
 # Atajos equivalentes y chequeos de portafolio.
 make test
@@ -191,9 +248,9 @@ La CI de [`.github/workflows/ci.yml`](.github/workflows/ci.yml) comprueba `gofmt
 
 ## Alcance y trabajo futuro
 
-v1 cubre servidores Linux y stacks de aplicación. Quedan fuera de esta entrega:
+v1 cubre servidores Linux y stacks de aplicación. v2 suma catálogo curado de roles, topologías multi-VM con redes aisladas en userspace, verificación por rol y entre nodos, y re-verificación offline desde las imágenes guardadas. Quedan fuera de esta entrega:
 
-- **v2:** redes multi-VM, multi-NIC, rutas y topologías con libvirt.
+- **v2 pendiente:** más roles curados (T1), generación de topologías desde el LLM y evaluación v2.
 - **v3:** laboratorios de seguridad aislados con debilidades didácticas de un catálogo cerrado.
 
 Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión ([ADR-0008](docs/decisions/0008-alcance-v1.md)).

@@ -515,6 +515,19 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		packagesByNode[node.Name] = versions
 	}
 
+	// Flush guest filesystems before stopping QEMU: the overlay is flattened
+	// right after the fleet stops, and unsynced guest writes (for example an
+	// extracted role archive) would otherwise be missing from the saved image.
+	for _, node := range expanded {
+		vm := fleet.VM(node.Name)
+		if vm == nil {
+			return TopologyResult{}, fmt.Errorf("node %q: missing VM before sync", node.Name)
+		}
+		if _, syncErr := vm.Run(ctx, "sync"); syncErr != nil {
+			return TopologyResult{}, fmt.Errorf("node %q: sync filesystem before flatten: %w", node.Name, syncErr)
+		}
+	}
+
 	// VMs must be stopped before flattening their overlays.
 	if err := stopFleet(); err != nil {
 		return TopologyResult{}, fmt.Errorf("stop topology %q fleet: %w", top.Name, err)

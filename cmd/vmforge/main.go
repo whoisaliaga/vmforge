@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
+	"github.com/judainho/vmforge/internal/catalog"
 	"github.com/judainho/vmforge/internal/eval"
 	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/pipeline"
 	"github.com/judainho/vmforge/internal/policy"
 	"github.com/judainho/vmforge/internal/spec"
+	"github.com/judainho/vmforge/internal/topology"
 	"github.com/judainho/vmforge/internal/verify"
 	"github.com/spf13/cobra"
 )
@@ -45,11 +49,18 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 	}
 
 	validate := &cobra.Command{
-		Use:   "validate <spec.yaml>",
-		Short: "Validate a VM spec against its schema and security policies",
+		Use:   "validate <spec-or-topology.yaml>",
+		Short: "Validate a VM spec or topology against its schema, catalog, and policies",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := loadValidSpec(args[0], cmd.ErrOrStderr()); err != nil {
+			data, err := os.ReadFile(args[0])
+			if err != nil {
+				return fmt.Errorf("read spec: %w", err)
+			}
+			if topology.LooksLikeTopology(data) {
+				return validateTopologyFile(data, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
+			if _, err := parseValidSpec(data, cmd.ErrOrStderr()); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "OK")
@@ -58,8 +69,8 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 	}
 
 	build := &cobra.Command{
-		Use:   "build [description]",
-		Short: "Generate, build, and verify a VM image",
+		Use:   "build [description] | build --from <spec-or-topology.yaml>",
+		Short: "Generate, build, and verify a VM image or topology",
 		Args: func(cmd *cobra.Command, args []string) error {
 			from, _ := cmd.Flags().GetString("from")
 			if from != "" {
@@ -69,22 +80,46 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			from, _ := cmd.Flags().GetString("from")
-			var result pipeline.Result
-			var err error
 			if from != "" {
-				input, loadErr := loadValidSpec(from, cmd.ErrOrStderr())
+				data, readErr := os.ReadFile(from)
+				if readErr != nil {
+					return fmt.Errorf("read spec: %w", readErr)
+				}
+				if topology.LooksLikeTopology(data) {
+					top, _, loadErr := loadValidTopology(data, cmd.ErrOrStderr())
+					if loadErr != nil {
+						return loadErr
+					}
+					topologyResult, runErr := pipeline.RunTopology(cmd.Context(), top, pipeline.TopologyOptions{})
+					if runErr != nil {
+						return runErr
+					}
+					printTopologyBuildSummary(cmd.OutOrStdout(), topologyResult)
+					if !topologyResult.Verified {
+						return errVerification
+					}
+					return nil
+				}
+				input, loadErr := parseValidSpec(data, cmd.ErrOrStderr())
 				if loadErr != nil {
 					return loadErr
 				}
-				result, err = pipeline.RunBuild(cmd.Context(), input, pipeline.Options{})
-			} else {
-				model, _ := cmd.Flags().GetString("model")
-				generator, generatorErr := newGenerator(model)
-				if generatorErr != nil {
-					return generatorErr
+				result, err := pipeline.RunBuild(cmd.Context(), input, pipeline.Options{})
+				if err != nil {
+					return err
 				}
-				result, err = pipeline.RunPrompt(cmd.Context(), args[0], generator, pipeline.Options{})
+				printBuildSummary(cmd.OutOrStdout(), result)
+				if !result.Verified {
+					return errVerification
+				}
+				return nil
 			}
+			model, _ := cmd.Flags().GetString("model")
+			generator, generatorErr := newGenerator(model)
+			if generatorErr != nil {
+				return generatorErr
+			}
+			result, err := pipeline.RunPrompt(cmd.Context(), args[0], generator, pipeline.Options{})
 			if err != nil {
 				return err
 			}
@@ -148,10 +183,22 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 	}
 	generateSpec.Flags().String("model", "", "LLM model (or VMFORGE_MODEL)")
 	verifyCommand := &cobra.Command{
-		Use:   "verify <image>",
-		Short: "Re-run verification against a VM image",
+		Use:   "verify <image-or-topology-dir>",
+		Short: "Re-run verification against a VM image or a topology output directory",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if info, statErr := os.Stat(args[0]); statErr == nil && info.IsDir() {
+				checks, err := pipeline.RunTopologyVerify(cmd.Context(), args[0], pipeline.TopologyOptions{})
+				if err != nil {
+					return err
+				}
+				verified := printCheckSummary(cmd.OutOrStdout(), checks)
+				fmt.Fprintf(cmd.OutOrStdout(), "verified: %t\n", verified)
+				if !verified {
+					return errVerification
+				}
+				return nil
+			}
 			checks, err := pipeline.RunVerify(cmd.Context(), args[0], pipeline.Options{})
 			if err != nil {
 				return err
@@ -198,10 +245,18 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 	evalCommand.Flags().String("model", "", "LLM model for both evaluation arms (or VMFORGE_MODEL)")
 	_ = evalCommand.MarkFlagRequired("suite")
 	manifestCommand := &cobra.Command{
-		Use:   "manifest <image>",
-		Short: "Print the audit report for a VM image",
+		Use:   "manifest <image-or-topology-dir>",
+		Short: "Print the audit report for a VM image or topology",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if info, statErr := os.Stat(args[0]); statErr == nil && info.IsDir() {
+				record, err := manifest.LoadTopology(manifest.PathForTopology(args[0]))
+				if err != nil {
+					return err
+				}
+				printTopologyManifestSummary(cmd.OutOrStdout(), record)
+				return nil
+			}
 			record, err := manifest.Load(manifest.PathForImage(args[0]))
 			if err != nil {
 				return err
@@ -224,6 +279,10 @@ func loadValidSpec(path string, stderr io.Writer) (spec.VMSpec, error) {
 	if err != nil {
 		return spec.VMSpec{}, fmt.Errorf("read spec: %w", err)
 	}
+	return parseValidSpec(data, stderr)
+}
+
+func parseValidSpec(data []byte, stderr io.Writer) (spec.VMSpec, error) {
 	parsed, parseErrors := spec.Parse(data)
 	if len(parseErrors) > 0 {
 		printValidationErrors(stderr, parseErrors)
@@ -240,6 +299,121 @@ func loadValidSpec(path string, stderr io.Writer) (spec.VMSpec, error) {
 		return spec.VMSpec{}, errValidation
 	}
 	return parsed, nil
+}
+
+func loadValidTopology(data []byte, stderr io.Writer) (topology.Topology, *catalog.Catalog, error) {
+	parsed, parseErrors := topology.Parse(data)
+	if len(parseErrors) > 0 {
+		printValidationErrors(stderr, parseErrors)
+		return topology.Topology{}, nil, errValidation
+	}
+	cat, err := catalog.Default()
+	if err != nil {
+		return topology.Topology{}, nil, fmt.Errorf("load default catalog: %w", err)
+	}
+	if validationErrors := topology.Validate(parsed, cat); len(validationErrors) > 0 {
+		printValidationErrors(stderr, validationErrors)
+		return topology.Topology{}, nil, errValidation
+	}
+	return parsed, cat, nil
+}
+
+func validateTopologyFile(data []byte, stdout, stderr io.Writer) error {
+	top, cat, err := loadValidTopology(data, stderr)
+	if err != nil {
+		return err
+	}
+	expanded, err := topology.Expand(top, cat)
+	if err != nil {
+		fmt.Fprintf(stderr, "$: %v\n", err)
+		return errValidation
+	}
+	if _, err := topology.Links(expanded, cat); err != nil {
+		fmt.Fprintf(stderr, "$: %v\n", err)
+		return errValidation
+	}
+	host, err := policy.ReadHost(".")
+	if err != nil {
+		return fmt.Errorf("read host resources: %w", err)
+	}
+	resources := make([]policy.NodeResources, 0, len(expanded))
+	totalCPUs := 0
+	totalMemoryMB := 0
+	for _, node := range expanded {
+		resources = append(resources, policy.NodeResources{
+			Name:     node.Name,
+			CPUs:     node.Resources.CPUs,
+			MemoryMB: node.Resources.MemoryMB,
+			DiskGB:   node.Resources.DiskGB,
+		})
+		totalCPUs += node.Resources.CPUs
+		totalMemoryMB += node.Resources.MemoryMB
+	}
+	if violations := policy.Default().CheckTopology(resources, host, policy.DefaultTopologyLimits()); len(violations) > 0 {
+		for _, violation := range violations {
+			fmt.Fprintf(stderr, "%s: %s (rule: %s)\n", violation.Field, violation.Message, violation.Rule)
+		}
+		return errValidation
+	}
+	fmt.Fprintln(stdout, "OK")
+	fmt.Fprintf(stdout, "topology: %s, nodes: %d, networks: %d, cpus: %d, memory_mb: %d\n",
+		top.Name, len(expanded), len(top.Networks), totalCPUs, totalMemoryMB)
+	return nil
+}
+
+func printTopologyBuildSummary(output io.Writer, result pipeline.TopologyResult) {
+	fmt.Fprintf(output, "topology: %s\n", result.Dir)
+	fmt.Fprintf(output, "manifest: %s\n", result.ManifestPath)
+	fmt.Fprintf(output, "verified: %t\n", result.Verified)
+	for _, node := range result.Manifest.Nodes {
+		fmt.Fprintf(output, "node %s: %s\n", node.Name, filepath.Join(result.Dir, node.Image))
+	}
+	printCheckSummary(output, result.Checks)
+}
+
+func printTopologyManifestSummary(output io.Writer, record manifest.TopologyManifest) {
+	fmt.Fprintf(output, "name: %s\n", record.Topology.Name)
+	fmt.Fprintf(output, "verified: %t\n", record.Verified)
+	fmt.Fprintf(output, "networks: %s\n", joinOrNone(record.Topology.Networks))
+	roles := make([]string, 0, len(record.Catalog))
+	for _, entry := range record.Catalog {
+		roles = append(roles, fmt.Sprintf("%s v%d %s", entry.Role, entry.Version, entry.Tier))
+	}
+	fmt.Fprintf(output, "roles: %s\n", joinOrNone(roles))
+	fmt.Fprintln(output, "nodes:")
+	for _, node := range record.Nodes {
+		fmt.Fprintf(output, "  %s: image %s sha256 %s checks %d\n", node.Name, node.Image, node.ImageSHA256, len(node.Checks))
+	}
+	fmt.Fprintf(output, "timings: total %s, build %s, boot %s, verify %s\n",
+		record.Timings.Total, record.Timings.Build, record.Timings.Boot, record.Timings.Verify)
+	passed, failed := countTopologyChecks(record)
+	fmt.Fprintf(output, "checks: %d passed, %d failed\n", passed, failed)
+}
+
+func joinOrNone(values []string) string {
+	if len(values) == 0 {
+		return "none"
+	}
+	return strings.Join(values, ", ")
+}
+
+func countTopologyChecks(record manifest.TopologyManifest) (int, int) {
+	passed := 0
+	failed := 0
+	count := func(checks []verify.Check) {
+		for _, check := range checks {
+			if check.Passed {
+				passed++
+			} else {
+				failed++
+			}
+		}
+	}
+	for _, node := range record.Nodes {
+		count(node.Checks)
+	}
+	count(record.CrossNodeChecks)
+	return passed, failed
 }
 
 func printBuildSummary(output io.Writer, result pipeline.Result) {

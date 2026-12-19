@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -370,12 +371,120 @@ func TestSmokeTopologyThreeVMs(t *testing.T) {
 		t.Errorf("stored catalog entries = %#v, want node-exporter and scraper", stored.Catalog)
 	}
 
+	verifyWorkDir := smokeWorkDir(t)
+	verifyStart := time.Now()
+	offlineChecks, err := pipeline.RunTopologyVerify(ctx, result.Dir, pipeline.TopologyOptions{
+		Catalog:     cat,
+		WorkDir:     verifyWorkDir,
+		MaxParallel: 3,
+	})
+	if err != nil {
+		t.Fatalf("RunTopologyVerify() error = %v", err)
+	}
+	if len(offlineChecks) != len(result.Checks) {
+		t.Errorf("RunTopologyVerify() returned %d checks, want %d", len(offlineChecks), len(result.Checks))
+	}
+	for _, check := range offlineChecks {
+		if !check.Passed {
+			t.Errorf("offline check %s failed: expected %q, observed %q", check.ID, check.Expected, check.Observed)
+		}
+	}
+	assertWorkDirCleaned(t, verifyWorkDir)
+	for _, node := range stored.Nodes {
+		hash, hashErr := manifest.SHA256File(filepath.Join(result.Dir, node.Image))
+		if hashErr != nil {
+			t.Errorf("hash node image %q after offline verify: %v", node.Image, hashErr)
+			continue
+		}
+		if hash != node.ImageSHA256 {
+			t.Errorf("image %q changed after offline verify: got %s, want %s", node.Image, hash, node.ImageSHA256)
+		}
+	}
+	t.Logf("offline topology verify passed %d checks in %s", len(offlineChecks), time.Since(verifyStart))
+
+	mismatchDir := t.TempDir()
+	manifestBytes, err := os.ReadFile(result.ManifestPath)
+	if err != nil {
+		t.Fatalf("read manifest for mismatch copy: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(mismatchDir, manifest.TopologyManifestFileName), manifestBytes, 0o600); err != nil {
+		t.Fatalf("write manifest copy: %v", err)
+	}
+	copiedImage := stored.Nodes[0].Image
+	copyFileForSmoke(t, filepath.Join(result.Dir, copiedImage), filepath.Join(mismatchDir, copiedImage))
+	flipOneByteForSmoke(t, filepath.Join(mismatchDir, copiedImage))
+	mismatchWorkDir := filepath.Join(t.TempDir(), "work")
+	mismatchStart := time.Now()
+	_, mismatchErr := pipeline.RunTopologyVerify(ctx, mismatchDir, pipeline.TopologyOptions{
+		Catalog: cat,
+		WorkDir: mismatchWorkDir,
+	})
+	if mismatchErr == nil {
+		t.Fatal("RunTopologyVerify(tampered copy) error = nil, want image sha256 mismatch")
+	}
+	for _, fragment := range []string{"image sha256 mismatch", stored.Nodes[0].Name} {
+		if !strings.Contains(mismatchErr.Error(), fragment) {
+			t.Errorf("RunTopologyVerify(tampered copy) error = %v, want fragment %q", mismatchErr, fragment)
+		}
+	}
+	if _, statErr := os.Stat(mismatchWorkDir); !os.IsNotExist(statErr) {
+		t.Errorf("RunTopologyVerify created a work dir before rejecting a hash mismatch: stat error = %v", statErr)
+	}
+	t.Logf("negative offline verify failed closed in %s: %v", time.Since(mismatchStart), mismatchErr)
+
 	assertNoQEMUProcesses(t)
 	assertNoNewLoopbackUDPListeners(t, beforeListeners)
 	assertWorkDirCleaned(t, workDir)
 	timings := result.Manifest.Timings
 	t.Logf("topology smoke verified %d checks in %s (build %s, boot %s, verify %s)",
 		len(result.Checks), time.Since(totalStart), timings.Build, timings.Boot, timings.Verify)
+}
+
+func copyFileForSmoke(t *testing.T, source, destination string) {
+	t.Helper()
+	in, err := os.Open(source)
+	if err != nil {
+		t.Fatalf("open image for copy %q: %v", source, err)
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.Create(destination)
+	if err != nil {
+		t.Fatalf("create image copy %q: %v", destination, err)
+	}
+	if _, copyErr := io.Copy(out, in); copyErr != nil {
+		_ = out.Close()
+		t.Fatalf("copy image %q to %q: %v", source, destination, copyErr)
+	}
+	if closeErr := out.Close(); closeErr != nil {
+		t.Fatalf("close image copy %q: %v", destination, closeErr)
+	}
+}
+
+func flipOneByteForSmoke(t *testing.T, path string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open image copy for tamper %q: %v", path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		t.Fatalf("stat image copy %q: %v", path, err)
+	}
+	offset := info.Size() / 2
+	var buffer [1]byte
+	if _, readErr := file.ReadAt(buffer[:], offset); readErr != nil {
+		_ = file.Close()
+		t.Fatalf("read byte from image copy %q at %d: %v", path, offset, readErr)
+	}
+	buffer[0] ^= 0xff
+	if _, writeErr := file.WriteAt(buffer[:], offset); writeErr != nil {
+		_ = file.Close()
+		t.Fatalf("write tampered byte to image copy %q at %d: %v", path, offset, writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatalf("close tampered image copy %q: %v", path, closeErr)
+	}
 }
 
 func TestSmokeTopologyWrongPinFailsClosed(t *testing.T) {

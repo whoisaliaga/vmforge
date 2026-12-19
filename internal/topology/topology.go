@@ -80,6 +80,28 @@ type Link struct {
 	ToIP       string `json:"to_ip"`
 }
 
+// LooksLikeTopology reports whether data is a mapping whose top level has a
+// "nodes" key. A v1 VMSpec never has one, so callers can route both formats.
+func LooksLikeTopology(data []byte) bool {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return false
+	}
+	if document.Kind == 0 || len(document.Content) == 0 {
+		return false
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "nodes" {
+			return true
+		}
+	}
+	return false
+}
+
 // Parse decodes exactly one YAML or JSON document and rejects unknown fields.
 func Parse(data []byte) (Topology, []spec.ValidationError) {
 	var parsed Topology
