@@ -1,6 +1,16 @@
 # ADR-0031 — LLM: catálogo en el prompt, `submit_topology` y `report_unsupported`
 
-**Estado:** propuesta · 2026-12-19 · extiende ADR-0009/0023
+**Estado:** aceptada · 2026-12-19 · implementada en V9 · extiende ADR-0009/0023
+
+**Cambios respecto de la propuesta (V9):** el planner tiene **tres** herramientas, no dos: `submit_vm_spec` (un servidor
+ordinario descrito por paquetes, el camino v1), `submit_topology` y `report_unsupported`; así los pedidos de una sola VM
+siguen funcionando. Se pide `tool_choice: "required"` (cualquiera de las tres). El prefijo estable incluye una regla
+medida en D7: una spec solo instala paquetes con su configuración por defecto, así que lo que requiera TLS, virtual
+hosts o código de aplicación va a `report_unsupported` en lugar de gastar los 3 intentos en una spec que ninguna
+corrección puede hacer pasar. `report_unsupported` termina el flujo sin boot, sin reintentos y con exit 1.
+**Evidencia:** pruebas con `httptest` (cada herramienta, prefijo idéntico entre llamadas, enum de roles) y, con VMs reales y
+un planner falso, un rol inexistente rechazado en 39 µs sin arrancar ninguna VM, luego el laboratorio construido y
+verificado offline (38 checks). No se ha probado contra la API real.
 
 ## Contexto
 

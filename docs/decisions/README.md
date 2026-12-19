@@ -37,7 +37,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0028](0028-redes-multi-vm-sin-root.md) | Redes multi-VM sin privilegios: repetidor L2 en Go sobre `dgram` de QEMU | aceptada (spike V1) |
 | [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | aceptada (V5/V8b) |
 | [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | aceptada (V8a/V8b) |
-| [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | **propuesta** |
+| [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | aceptada (V9) |
 | [0032](0032-durabilidad-y-verificacion-as-built.md) | Imágenes entregadas: `sync` y verificación «tal como salió» | aceptada (1-2); punto 3 pendiente |
 
 ## Cómo leer un ADR
