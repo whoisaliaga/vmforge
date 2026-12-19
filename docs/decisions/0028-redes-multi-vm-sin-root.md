@@ -42,9 +42,10 @@ MAC fija de ADR-0021; con esa NIC configurada por MAC la IP estática se aplicó
 - Costo: un salto en espacio de usuario (RTT ≈ +0,2–0,4 ms respecto al multicast, medido) y sin offloads.
   Suficiente para laboratorios; no para medir rendimiento de red.
 - vmforge pasa a mantener un componente de red propio, con tests unitarios (frames de prueba) y el smoke.
-- Supuestos a confirmar en V7: network-config con `match` por MAC en el seed ISO para dos NIC (en el spike se
-  configuró por `runcmd` y semilla HTTP, que no son el camino de producción) y sockets UNIX para `dgram` si
-  los puertos UDP dieran problemas.
+- **Confirmado en V7 (VM real, 3 nodos, 6 pares con 0 % de pérdida):** la IP estática de la NIC de topología se
+  aplica con `network-config` por `match.macaddress` + `set-name` en el seed ISO. La reserva de puertos UDP
+  locales funcionó sin colisiones; los sockets UNIX para `dgram` no fueron necesarios (siguen siendo una opción si
+  la carrera de reserva diera problemas).
 
 ## Alternativas descartadas
 
