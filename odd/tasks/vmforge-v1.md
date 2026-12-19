@@ -183,8 +183,8 @@ S17 — Precios visibles en la interfaz (L5.2): tokens y USD; precios por 1M: in
 - T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: gentle-ai-worker. Status: done (evidencia D19; commit ad3269f).
 - T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: gentle-ai-worker. Status: done (evidencia D20; commit 52aa10a).
 - T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: gentle-ai-worker. Status: done (evidencia D21; commit 0406b5f).
-- T13 — Proveedor LLM llmapi OpenAI-compatible (reemplaza Anthropic SDK) + `LLM_API_KEY` / `LLM_BASE_URL` / modelo default. Linked: S16, ADR-0023. Route: gentle-ai-worker. Status: in_progress.
-- T14 — Precios tokens/USD en CLI, manifest y eval. Linked: S17, ADR-0024. Route: gentle-ai-worker. Status: in_progress.
+- T13 — Proveedor LLM llmapi OpenAI-compatible (reemplaza Anthropic SDK) + `LLM_API_KEY` / `LLM_BASE_URL` / modelo default. Linked: S16, ADR-0023. Route: gentle-ai-worker. Status: done (evidencia D24; commit b0538aa).
+- T14 — Precios tokens/USD en CLI, manifest y eval. Linked: S17, ADR-0024. Route: gentle-ai-worker. Status: done (evidencia D24; commit b0538aa).
 
 ## Log
 
@@ -461,3 +461,5 @@ L5 (2026-12-19) — Pedido del usuario (verbatim):
 > 9. Debemos tambien considerar esto para que el sistema sea mucho más eficiente.
 
 D23 (2026-12-19) — ADR-0023 (proveedor llmapi OpenAI-compatible + modelo deepseek-v4.1-flash-1214-economy; fallback content JSON si no hay tool_calls) y ADR-0024 (tabla de precios por 1M tokens: input 0.12, output 0.48, cache 0.002; mostrar tokens + USD en CLI/manifest/eval). T13/T14 abiertas.
+
+D24 (2026-12-19) — T13+T14 cerrados (gentle-ai-worker; verificado por el parent): `internal/llm` ahora es un cliente OpenAI-compatible con `net/http` (base `https://api.llmapi.ai/v1`, override `LLM_BASE_URL`, key `LLM_API_KEY`, modelo default `deepseek-v4.1-flash-1214-economy`), function calling `submit_vm_spec` con fallback a `content` JSON estricto, scripts del brazo base por chat completions, `TokenUsage{TokensIn,TokensOut,CacheTokens}`, `pricing.go` (input 0.12 / output 0.48 / cache 0.002 USD por 1M; cache es subconjunto de prompt_tokens), `CostUSD`; CLI muestra tokens+USD (spec stderr, build, tabla eval); manifest con `usage` y `cost_usd`; SDK de Anthropic eliminado; README actualizado. `go test ./...`: 11 paquetes OK; vet/fmt limpios. Commit b0538aa.
