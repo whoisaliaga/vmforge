@@ -178,8 +178,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 - T8 — `internal/manifest` + `internal/pipeline` (sin LLM) + CLI `build --from` / `verify <imagen>` / `manifest <imagen>` offline. Linked: S7, S9, A5, S14. Route: gentle-ai-worker. Status: done (evidencia D15; commit 6762275).
 - T9 — `internal/llm`: `SpecGenerator` + Claude tool use + bucle de corrección con validación seca y cap. Linked: S3, S12(1,3), A6, A8. Route: gentle-ai-worker. Status: done (evidencia D17; commit 5e6c3ed).
 - T10 — `internal/eval`: suite 30-50 prompts + línea base mismo arnés + métricas. Linked: S10, S13, A4. Route: gentle-ai-worker. Status: done (evidencia D19; commit ad3269f).
-- T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: gentle-ai-worker. Status: in_progress.
-- T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: inline. Status: pending.
+- T11 — Tests: golden/mocks + smoke de integración (sin paquetes). Linked: S11, S14, A10. Route: gentle-ai-worker. Status: done (evidencia D20; commit 52aa10a).
+- T12 — README, arquitectura, CI, demo. Linked: S14, S15. Route: gentle-ai-worker. Status: in_progress.
 
 ## Log
 
@@ -387,6 +387,8 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D20 (2026-12-19) — T11 cerrado (gentle-ai-worker; smoke re-ejecutado por el parent: PASS 39.4s): `internal/pipeline/smoke_test.go` gated por `VMFORGE_SMOKE=1`; primer boot real del pipeline completo (render→seed ISO→cloud-init→WaitReady→verify→flatten→manifest→`RunVerify` offline). 3 bugs de integración corregidos: (1) Ubuntu renombra NIC a ens3 → Netplan `match` por MAC 52:54:00:12:34:56 + `set-name` (ADR-0021); (2) `udp/68` de DHCP se tolera sólo si la spec declara DHCP (ADR-0020); (3) probe default-deny por banner, no por connect, porque hostfwd acepta el TCP aunque el guest bloquee (ADR-0022). `go test ./...`: 11 paquetes OK; vet limpio. Commit 52aa10a.
 
 D19 (2026-12-19) — T10 cerrado (gentle-ai-worker): suite `prompts/01..30-*.yaml` (30 prompts en español + spec de referencia validada); `internal/eval` con `LoadSuite`, métricas/agregación, tabla markdown + JSON, `Arm` inyectable, brazo vmforge sobre `pipeline.RunPrompt` y brazo base con `internal/llm.ScriptGenerator` (Claude, texto plano, fences) ejecutando el script en VM stock con usuario temporal root-capaz y verificación contra la spec de referencia; `vmforge eval --suite prompts/ --model`. `go test ./...`: 11 paquetes OK; vet limpio. Commit ad3269f.
 

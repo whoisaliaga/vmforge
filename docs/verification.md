@@ -55,6 +55,8 @@ Notas:
   ```
 
   Un listener no-loopback que no esté en declarados ∪ allowlist base es un fallo.
+- **Derivada de la spec (ADR-0020):** si la spec declara al menos una interfaz `dhcp`, se tolera también
+  `udp/68` no-loopback (cliente DHCP de systemd-networkd). Sin DHCP declarado, `udp/68` es no declarado.
 - Esto implementa S6 ("Puertos declarados escuchan, y los no declarados no") sin convertir servicios del
   sistema en falsos positivos (ADR-0003).
 
@@ -69,7 +71,10 @@ Notas:
     login root → debe ser rechazado; login por llave como cada usuario declarado → debe funcionar.
   - Firewall **por comportamiento desde el host** a través de `hostfwd` de QEMU: cada puerto declarado y
     permitido debe ser alcanzable; para el default-deny el arnés abre un socket temporal no declarado en un
-    puerto efímero de la VM y comprueba que desde el host es inalcanzable.
+    puerto efímero de la VM que envía un banner conocido, y lo da por inalcanzable si el banner no llega
+    (timeout/EOF/banner incorrecto). El connect solo no sirve: hostfwd acepta el TCP aunque el guest bloquee
+    (ADR-0022).
+  - El nombre de interfaz declarado se impone con Netplan `match` por MAC de QEMU + `set-name` (ADR-0021).
 - **No se consulta estado privilegiado** (`sshd -T`, `ufw status`): exigirían root. El comportamiento prueba
   el efecto, no el texto de la configuración (ADR-0012).
 
