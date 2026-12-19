@@ -2,3 +2,7 @@
 *.qcow2
 *.img
 .cache/
+
+# Secrets: never commit local environment files
+.env
+.env.*
