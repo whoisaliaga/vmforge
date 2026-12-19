@@ -1,6 +1,6 @@
 # ADR-0004 — Renderer declarativo, cero shell
 
-**Estado:** aceptada · 2026-12-19
+**Estado:** aceptada · 2026-12-19 · **Nota:** la cláusula «Cero `runcmd`» queda reemplazada por ADR-0015; el resto sigue vigente.
 
 ## Contexto
 

@@ -170,8 +170,8 @@ A10 — [Assumption] Un solo test de integración real ("smoke", sin paquetes); 
 
 - T1 — Spike de boot: imagen cloud Ubuntu 24.04, semilla cloud-init, KVM; medir readiness (centinela boot-finished), puertos stock, método de semilla. Linked: S11, S12(fase 2), A1, A9. Route: inline. Status: done (evidencia D5).
 - T2 — `docs/verification.md`: clases de check, allowlist base, definición de "verificada", arnés de línea base. Linked: S6, S10, A2, A4. Route: inline. Status: done (evidencia D6).
-- T3 — Esqueleto Go: `cmd/vmforge`, `internal/spec` (tipos + validación + `^[a-z0-9.+_-]+$`), `internal/policy`. Linked: S4, S5, S9, S12(0,4), A3, A7, A8. Route: gentle-ai-worker. Status: in_progress.
-- T4 — `internal/render`: cloud-init declarativo, cero `runcmd`. Linked: S4, S5, A3. Route: inline. Status: pending.
+- T3 — Esqueleto Go: `cmd/vmforge`, `internal/spec` (tipos + validación + `^[a-z0-9.+_-]+$`), `internal/policy`. Linked: S4, S5, S9, S12(0,4), A3, A7, A8. Route: gentle-ai-worker. Status: done (evidencia D7; commit e82840a).
+- T4 — `internal/render`: cloud-init declarativo, cero `runcmd`. Linked: S4, S5, A3. Route: gentle-ai-worker. Status: in_progress.
 - T5 — `internal/build`: cache de base + SHA-256, overlay qcow2, semilla. Linked: S4, S12(2), S13. Route: inline. Status: pending.
 - T6 — `internal/runner`: QEMU/KVM headless, `WaitReady` con centinela, timeout. Linked: S12(2), A1. Route: inline. Status: pending.
 - T7 — `internal/verify`: checks derivados de la spec (servicios, usuarios, puertos declarados, firewall, ssh). Linked: S6, A2. Route: inline. Status: pending.
@@ -387,6 +387,10 @@ D1 (2026-12-19) — Host verificado: Ubuntu 26.10 (x86_64, virt), Go 1.27.1, `/d
 D2 (2026-12-19) — Diseño aceptado tras L2/L3 (assumptions A1–A10): secuencia spike de boot → `docs/verification.md` → corte vertical; v2/v3 fuera de v1.
 
 D3 (2026-12-19) — Inicio de trabajo autorizado (L4). T1 (spike de boot) in_progress.
+
+D8 (2026-12-19) — ADR-0015 (supersede parcial de 0004): en la imagen cloud `ufw` está instalado y `ufw.service` enabled, `ufw.conf` trae `ENABLED=no` y `DEFAULT_INPUT_POLICY="DROP"`. El renderer puede emitir `runcmd` sólo con plantillas fijas y valores tipados (puerto int, proto enum); nunca texto libre de la spec.
+
+D7 (2026-12-19) — T3 cerrado (gentle-ai-worker): `go.mod` module `github.com/judainho/vmforge`; `cmd/vmforge` (`validate` funcional + stubs S9); `internal/spec` (parse estricto KnownFields, validación, claves SSH, CIDR); `internal/policy` (límites, default-deny, allowlist configurable). `go test ./...`: 3 paquetes OK; `go vet ./...` limpio. Commits ae713ac (docs) y e82840a (código).
 
 D6 (2026-12-19) — T2 cerrado: `docs/verification.md` v1 (contrato de verificación: 14 clases de check, allowlist base, política SSH, definición de "verificada" y de fallo de build). ADRs: 0012 (verificación sin privilegios por comportamiento), 0013 (clave de build efímera), 0014 (puerto declarado = firewall.allow; allowlist base 22/tcp any + 53 loopback). El mismo contrato y arnés para el brazo vmforge y el brazo base.
 
