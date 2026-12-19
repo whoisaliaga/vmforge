@@ -2,6 +2,10 @@
 
 **Estado:** aceptada · 2026-12-19 · reemplaza sólo la cláusula «Cero `runcmd`» de ADR-0004
 
+**Nota (V6, ADR-0026):** la parte de `ufw` por `runcmd` fue **reemplazada**: el firewall es ahora la acción
+`firewall_apply` del intérprete fail-closed y `runcmd` tiene una única entrada fija. Motivo medido: un `runcmd` que
+falla no detiene a los siguientes. Lo vigente de este ADR: ningún texto libre de la spec llega a un shell.
+
 ## Contexto
 
 Verificado en la imagen cloud Ubuntu 24.04 (spike/check del 2026-12-19):
