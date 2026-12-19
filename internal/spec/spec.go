@@ -228,6 +228,11 @@ func validateUniqueNames(values []string, prefix string, pattern *regexp.Regexp,
 	}
 }
 
+// ValidDNSLabel reports whether value matches the DNS label rule used for VM names.
+func ValidDNSLabel(value string) bool {
+	return dnsLabelPattern.MatchString(value)
+}
+
 // ValidSSHPublicKey reports whether key contains a supported SSH public key.
 func ValidSSHPublicKey(key string) bool {
 	fields := strings.Fields(key)

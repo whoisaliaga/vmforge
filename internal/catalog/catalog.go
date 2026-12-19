@@ -1,0 +1,934 @@
+// Package catalog loads and validates the curated role catalog.
+package catalog
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+//go:embed roles/*.yaml
+var embeddedRoles embed.FS
+
+// TierCurated is the only supported role tier (ADR-0025 keeps tier local out of v2).
+const TierCurated = "curated"
+
+const (
+	defaultRoleSourceHost = "github.com"
+)
+
+var (
+	roleNamePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
+	packagePattern    = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
+	destPattern       = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
+	unitPattern       = regexp.MustCompile(`^[a-z0-9@._-]{1,100}\.service$`)
+	userNamePattern   = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$`)
+	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitPattern     = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	templateIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+)
+
+// ValidationError identifies one invalid field in a role.
+type ValidationError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+func (e ValidationError) Error() string {
+	if e.Field == "" {
+		return e.Message
+	}
+	return fmt.Sprintf("%s: %s", e.Field, e.Message)
+}
+
+// ValidationErrors aggregates every validation error found while loading or resolving roles.
+type ValidationErrors []ValidationError
+
+func (e ValidationErrors) Error() string {
+	parts := make([]string, len(e))
+	for i, item := range e {
+		parts[i] = item.Error()
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Role is one curated recipe loaded from YAML.
+type Role struct {
+	Role     string           `yaml:"role" json:"role"`
+	Version  int              `yaml:"version" json:"version"`
+	Tier     string           `yaml:"tier" json:"tier"`
+	Summary  string           `yaml:"summary" json:"summary"`
+	Params   map[string]Param `yaml:"params,omitempty" json:"params,omitempty"`
+	Packages []string         `yaml:"packages,omitempty" json:"packages,omitempty"`
+	Sources  []Source         `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Actions  []Action         `yaml:"actions,omitempty" json:"actions,omitempty"`
+	Expose   []Expose         `yaml:"expose,omitempty" json:"expose,omitempty"`
+	Provides []string         `yaml:"provides,omitempty" json:"provides,omitempty"`
+	Requires []string         `yaml:"requires,omitempty" json:"requires,omitempty"`
+	Checks   []Check          `yaml:"checks,omitempty" json:"checks,omitempty"`
+}
+
+// Param declares one typed role parameter.
+type Param struct {
+	Type    string   `yaml:"type" json:"type"`
+	Min     *int     `yaml:"min,omitempty" json:"min,omitempty"`
+	Max     *int     `yaml:"max,omitempty" json:"max,omitempty"`
+	Default any      `yaml:"default,omitempty" json:"default,omitempty"`
+	Values  []string `yaml:"values,omitempty" json:"values,omitempty"`
+	Pattern string   `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+}
+
+// Source describes one pinned external artifact or repository.
+type Source struct {
+	ID          string `yaml:"id" json:"id"`
+	Kind        string `yaml:"kind" json:"kind"`
+	URL         string `yaml:"url" json:"url"`
+	SHA256      string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
+	Commit      string `yaml:"commit,omitempty" json:"commit,omitempty"`
+	Fingerprint string `yaml:"fingerprint,omitempty" json:"fingerprint,omitempty"`
+}
+
+// Action describes one typed installation action.
+type Action struct {
+	Do              string `yaml:"do" json:"do"`
+	Source          string `yaml:"source,omitempty" json:"source,omitempty"`
+	Dest            string `yaml:"dest,omitempty" json:"dest,omitempty"`
+	StripComponents int    `yaml:"strip_components,omitempty" json:"strip_components,omitempty"`
+	Template        string `yaml:"template,omitempty" json:"template,omitempty"`
+	Unit            string `yaml:"unit,omitempty" json:"unit,omitempty"`
+	Name            string `yaml:"name,omitempty" json:"name,omitempty"`
+	Port            int    `yaml:"port,omitempty" json:"port,omitempty"`
+	Proto           string `yaml:"proto,omitempty" json:"proto,omitempty"`
+}
+
+// Expose declares a port that a role listens on.
+type Expose struct {
+	Port  int    `yaml:"port" json:"port"`
+	Proto string `yaml:"proto" json:"proto"`
+	Name  string `yaml:"name" json:"name"`
+}
+
+// Check declares one verification check contributed by a role.
+type Check struct {
+	Kind   string `yaml:"kind" json:"kind"`
+	Unit   string `yaml:"unit,omitempty" json:"unit,omitempty"`
+	Method string `yaml:"method,omitempty" json:"method,omitempty"`
+	Port   int    `yaml:"port,omitempty" json:"port,omitempty"`
+	Path   string `yaml:"path,omitempty" json:"path,omitempty"`
+	Expect []int  `yaml:"expect,omitempty" json:"expect,omitempty"`
+	SHA256 string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
+}
+
+// ResolvedRole is a role together with the final typed parameter values.
+type ResolvedRole struct {
+	Role   Role
+	Params map[string]any
+}
+
+// LoadOptions configures catalog loading.
+type LoadOptions struct {
+	// AllowedSourceHosts is the allowlist for source URL hosts. A nil slice uses
+	// the default {"github.com"}; an explicit empty slice allows no host.
+	AllowedSourceHosts []string
+}
+
+// Catalog is an immutable, name-indexed set of curated roles.
+type Catalog struct {
+	roles map[string]Role
+}
+
+// Default loads the embedded curated catalog.
+func Default() (*Catalog, error) {
+	return Load(embeddedRoles)
+}
+
+// Load reads every roles/*.yaml file from fsys, validates it strictly, and
+// returns the resulting catalog.
+func Load(fsys fs.FS, options ...LoadOptions) (*Catalog, error) {
+	allowedHosts := map[string]struct{}{defaultRoleSourceHost: {}}
+	if len(options) > 0 && options[0].AllowedSourceHosts != nil {
+		allowedHosts = make(map[string]struct{}, len(options[0].AllowedSourceHosts))
+		for _, host := range options[0].AllowedSourceHosts {
+			allowedHosts[strings.ToLower(host)] = struct{}{}
+		}
+	}
+
+	files, err := fs.Glob(fsys, "roles/*.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list role files: %w", err)
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		return nil, fmt.Errorf("catalog: no role files found")
+	}
+
+	var allErrors ValidationErrors
+	roles := make(map[string]Role, len(files))
+	roleOrigins := make(map[string]string, len(files))
+	for _, file := range files {
+		data, readErr := fs.ReadFile(fsys, file)
+		if readErr != nil {
+			allErrors = append(allErrors, ValidationError{Field: "$", Message: fmt.Sprintf("%s: %v", file, readErr)})
+			continue
+		}
+		role, parseErrors := decodeRole(data)
+		if len(parseErrors) > 0 {
+			for _, item := range parseErrors {
+				allErrors = append(allErrors, ValidationError{
+					Field:   item.Field,
+					Message: fmt.Sprintf("%s: %s", file, item.Message),
+				})
+			}
+			continue
+		}
+		roleErrors := validateRole(role, allowedHosts)
+		allErrors = append(allErrors, roleErrors...)
+
+		if origin, exists := roleOrigins[role.Role]; exists {
+			allErrors = append(allErrors, ValidationError{
+				Field:   "role",
+				Message: fmt.Sprintf("must not be duplicated (also defined in %s and %s)", origin, file),
+			})
+			continue
+		}
+		roleOrigins[role.Role] = file
+		roles[role.Role] = role
+	}
+	if len(allErrors) > 0 {
+		return nil, allErrors
+	}
+	return &Catalog{roles: roles}, nil
+}
+
+// Get returns the role with the given name.
+func (c *Catalog) Get(name string) (Role, bool) {
+	role, ok := c.roles[name]
+	return role, ok
+}
+
+// Names returns every role name in sorted order.
+func (c *Catalog) Names() []string {
+	names := make([]string, 0, len(c.roles))
+	for name := range c.roles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Summary returns a deterministic, compact text summary of every role,
+// suitable for use as a stable LLM prompt prefix.
+func (c *Catalog) Summary() string {
+	var out strings.Builder
+	for i, name := range c.Names() {
+		role, _ := c.Get(name)
+		if i > 0 {
+			out.WriteString("\n")
+		}
+		fmt.Fprintf(&out, "role %s (version %d)\n", role.Role, role.Version)
+		fmt.Fprintf(&out, "summary: %s\n", role.Summary)
+		if len(role.Params) == 0 {
+			out.WriteString("params: none\n")
+		} else {
+			out.WriteString("params:\n")
+			paramNames := make([]string, 0, len(role.Params))
+			for paramName := range role.Params {
+				paramNames = append(paramNames, paramName)
+			}
+			sort.Strings(paramNames)
+			for _, paramName := range paramNames {
+				fmt.Fprintf(&out, "  %s: %s\n", paramName, describeParam(role.Params[paramName]))
+			}
+		}
+		fmt.Fprintf(&out, "provides: %s\n", joinOrNone(sortedCopy(role.Provides)))
+		fmt.Fprintf(&out, "requires: %s\n", joinOrNone(sortedCopy(role.Requires)))
+		if len(role.Expose) == 0 {
+			out.WriteString("expose: none\n")
+			continue
+		}
+		exposed := append([]Expose(nil), role.Expose...)
+		sort.Slice(exposed, func(i, j int) bool {
+			if exposed[i].Proto != exposed[j].Proto {
+				return exposed[i].Proto < exposed[j].Proto
+			}
+			if exposed[i].Port != exposed[j].Port {
+				return exposed[i].Port < exposed[j].Port
+			}
+			return exposed[i].Name < exposed[j].Name
+		})
+		parts := make([]string, len(exposed))
+		for j, item := range exposed {
+			parts[j] = fmt.Sprintf("%s/%d(%s)", item.Proto, item.Port, item.Name)
+		}
+		fmt.Fprintf(&out, "expose: %s\n", strings.Join(parts, ", "))
+	}
+	return out.String()
+}
+
+func describeParam(p Param) string {
+	var out strings.Builder
+	out.WriteString(p.Type)
+	switch p.Type {
+	case "int":
+		switch {
+		case p.Min != nil && p.Max != nil:
+			fmt.Fprintf(&out, "[%d..%d]", *p.Min, *p.Max)
+		case p.Min != nil:
+			fmt.Fprintf(&out, "[>=%d]", *p.Min)
+		case p.Max != nil:
+			fmt.Fprintf(&out, "[<=%d]", *p.Max)
+		}
+	case "enum":
+		values := sortedCopy(p.Values)
+		fmt.Fprintf(&out, "{%s}", strings.Join(values, ","))
+	case "string":
+		if p.Pattern != "" {
+			fmt.Fprintf(&out, " pattern=%s", strconv.Quote(p.Pattern))
+		}
+	}
+	if p.Default != nil {
+		fmt.Fprintf(&out, " default=%s", formatDefault(p.Default))
+	}
+	return out.String()
+}
+
+func formatDefault(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return strconv.Quote(typed)
+	case bool:
+		return strconv.FormatBool(typed)
+	case int:
+		return strconv.Itoa(typed)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	default:
+		return fmt.Sprint(typed)
+	}
+}
+
+func sortedCopy(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	copied := append([]string(nil), values...)
+	sort.Strings(copied)
+	return copied
+}
+
+func joinOrNone(values []string) string {
+	if len(values) == 0 {
+		return "none"
+	}
+	return strings.Join(values, ", ")
+}
+
+// Resolve applies defaults, validates every parameter, rejects unknown
+// parameters, and returns the role with its final parameter values.
+func (r Role) Resolve(params map[string]any) (ResolvedRole, error) {
+	var errs ValidationErrors
+	add := func(field, message string) {
+		errs = append(errs, ValidationError{Field: field, Message: message})
+	}
+
+	providedNames := make([]string, 0, len(params))
+	for name := range params {
+		providedNames = append(providedNames, name)
+	}
+	sort.Strings(providedNames)
+	for _, name := range providedNames {
+		if _, exists := r.Params[name]; !exists {
+			add("params."+name, "unknown parameter")
+		}
+	}
+
+	paramNames := make([]string, 0, len(r.Params))
+	for name := range r.Params {
+		paramNames = append(paramNames, name)
+	}
+	sort.Strings(paramNames)
+
+	finalValues := make(map[string]any, len(r.Params))
+	for _, name := range paramNames {
+		param := r.Params[name]
+		field := "params." + name
+		value, provided := params[name]
+		if !provided {
+			if param.Default == nil {
+				add(field, "is required")
+				continue
+			}
+			value = param.Default
+		}
+		resolved, problem := resolveParam(param, value)
+		if problem != "" {
+			add(field, problem)
+			continue
+		}
+		finalValues[name] = resolved
+	}
+	if len(errs) > 0 {
+		return ResolvedRole{}, errs
+	}
+	return ResolvedRole{Role: r, Params: finalValues}, nil
+}
+
+func resolveParam(param Param, value any) (any, string) {
+	switch param.Type {
+	case "int":
+		number, ok := toInt(value)
+		if !ok {
+			return nil, "must be an integer"
+		}
+		if param.Min != nil && number < *param.Min {
+			return nil, fmt.Sprintf("must be at least %d", *param.Min)
+		}
+		if param.Max != nil && number > *param.Max {
+			return nil, fmt.Sprintf("must not exceed %d", *param.Max)
+		}
+		return number, ""
+	case "string":
+		text, ok := value.(string)
+		if !ok {
+			return nil, "must be a string"
+		}
+		expression, err := regexp.Compile(param.Pattern)
+		if err != nil {
+			return nil, "pattern is invalid"
+		}
+		if !expression.MatchString(text) {
+			return nil, fmt.Sprintf("must match %s", param.Pattern)
+		}
+		return text, ""
+	case "enum":
+		text, ok := value.(string)
+		if !ok {
+			return nil, "must be a string"
+		}
+		for _, allowed := range param.Values {
+			if text == allowed {
+				return text, ""
+			}
+		}
+		return nil, fmt.Sprintf("must be one of %s", strings.Join(param.Values, ", "))
+	case "bool":
+		flag, ok := value.(bool)
+		if !ok {
+			return nil, "must be a boolean"
+		}
+		return flag, ""
+	default:
+		return nil, "has unsupported type"
+	}
+}
+
+func toInt(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return typed, true
+	case int8:
+		return int(typed), true
+	case int16:
+		return int(typed), true
+	case int32:
+		return int(typed), true
+	case int64:
+		return int(typed), true
+	case uint:
+		return int(typed), uint64(typed) <= uint64(maxInt())
+	case uint8:
+		return int(typed), true
+	case uint16:
+		return int(typed), true
+	case uint32:
+		return int(typed), true
+	case uint64:
+		return int(typed), typed <= uint64(maxInt())
+	default:
+		return 0, false
+	}
+}
+
+func maxInt() int {
+	return int(^uint(0) >> 1)
+}
+
+func decodeRole(data []byte) (Role, []ValidationError) {
+	var role Role
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+
+	if err := decoder.Decode(&role); err != nil {
+		if err == io.EOF {
+			return Role{}, []ValidationError{{Field: "$", Message: "document is empty"}}
+		}
+		return Role{}, []ValidationError{{Field: "$", Message: err.Error()}}
+	}
+
+	var extra any
+	err := decoder.Decode(&extra)
+	switch {
+	case err == nil:
+		return Role{}, []ValidationError{{Field: "$", Message: "only one YAML or JSON document is allowed"}}
+	case err != io.EOF:
+		return Role{}, []ValidationError{{Field: "$", Message: err.Error()}}
+	}
+	return role, nil
+}
+
+func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError {
+	var errs []ValidationError
+	add := func(field, message string) {
+		errs = append(errs, ValidationError{Field: field, Message: message})
+	}
+
+	if role.Role == "" {
+		add("role", "role is required")
+	} else if !roleNamePattern.MatchString(role.Role) {
+		add("role", "must match ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
+	}
+	if role.Version < 1 {
+		add("version", "must be at least 1")
+	}
+	if role.Tier != TierCurated {
+		add("tier", `must be curated (tier "local" is out of scope)`)
+	}
+	if strings.TrimSpace(role.Summary) == "" {
+		add("summary", "summary is required")
+	}
+
+	paramNames := make([]string, 0, len(role.Params))
+	for name := range role.Params {
+		paramNames = append(paramNames, name)
+	}
+	sort.Strings(paramNames)
+	for _, name := range paramNames {
+		if name == "" {
+			add("params", "parameter name is required")
+			continue
+		}
+		validateParam("params."+name, role.Params[name], add)
+	}
+
+	for i, pkg := range role.Packages {
+		if !packagePattern.MatchString(pkg) {
+			add(fmt.Sprintf("packages[%d]", i), "must match ^[a-z0-9.+_-]+$")
+		}
+	}
+
+	sourceKinds := make(map[string]string, len(role.Sources))
+	for i, source := range role.Sources {
+		prefix := fmt.Sprintf("sources[%d]", i)
+		if source.ID == "" {
+			add(prefix+".id", "id is required")
+		} else if _, exists := sourceKinds[source.ID]; exists {
+			add(prefix+".id", "must not be duplicated")
+		} else {
+			sourceKinds[source.ID] = source.Kind
+		}
+		validateSource(prefix, source, allowedHosts, add)
+	}
+
+	for i, action := range role.Actions {
+		validateAction(fmt.Sprintf("actions[%d]", i), action, sourceKinds, add)
+	}
+
+	for i, exposed := range role.Expose {
+		prefix := fmt.Sprintf("expose[%d]", i)
+		if exposed.Port < 1 || exposed.Port > 65535 {
+			add(prefix+".port", "must be between 1 and 65535")
+		}
+		if exposed.Proto != "tcp" && exposed.Proto != "udp" {
+			add(prefix+".proto", "must be tcp or udp")
+		}
+		if strings.TrimSpace(exposed.Name) == "" {
+			add(prefix+".name", "name is required")
+		}
+	}
+
+	for i, capability := range role.Provides {
+		if !roleNamePattern.MatchString(capability) {
+			add(fmt.Sprintf("provides[%d]", i), "must match ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
+		}
+	}
+	for i, capability := range role.Requires {
+		if !roleNamePattern.MatchString(capability) {
+			add(fmt.Sprintf("requires[%d]", i), "must match ^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
+		}
+	}
+
+	for i, check := range role.Checks {
+		validateCheck(fmt.Sprintf("checks[%d]", i), check, add)
+	}
+
+	return errs
+}
+
+func validateParam(prefix string, param Param, add func(string, string)) {
+	switch param.Type {
+	case "int":
+		if param.Values != nil {
+			add(prefix+".values", "only allowed for enum parameters")
+		}
+		if param.Pattern != "" {
+			add(prefix+".pattern", "only allowed for string parameters")
+		}
+		if param.Min != nil && param.Max != nil && *param.Min > *param.Max {
+			add(prefix+".min", "must not exceed max")
+		}
+		if param.Default != nil {
+			value, ok := toInt(param.Default)
+			if !ok {
+				add(prefix+".default", "must be an integer")
+			} else if outOfIntRange(value, param.Min, param.Max) {
+				add(prefix+".default", intRangeMessage(param.Min, param.Max))
+			}
+		}
+	case "string":
+		if param.Pattern == "" {
+			add(prefix+".pattern", "pattern is required for string parameters")
+		} else if _, err := regexp.Compile(param.Pattern); err != nil {
+			add(prefix+".pattern", fmt.Sprintf("must be a valid regex: %v", err))
+		}
+		if param.Values != nil {
+			add(prefix+".values", "only allowed for enum parameters")
+		}
+		if param.Min != nil || param.Max != nil {
+			add(prefix+".min", "only allowed for int parameters")
+		}
+		if param.Default != nil {
+			text, ok := param.Default.(string)
+			if !ok {
+				add(prefix+".default", "must be a string")
+			} else if expression, err := regexp.Compile(param.Pattern); err == nil && !expression.MatchString(text) {
+				add(prefix+".default", fmt.Sprintf("must match %s", param.Pattern))
+			}
+		}
+	case "enum":
+		if len(param.Values) == 0 {
+			add(prefix+".values", "values are required for enum parameters")
+		}
+		seen := make(map[string]struct{}, len(param.Values))
+		for _, value := range param.Values {
+			if _, exists := seen[value]; exists {
+				add(prefix+".values", "must not contain duplicates")
+				break
+			}
+			seen[value] = struct{}{}
+		}
+		if param.Pattern != "" {
+			add(prefix+".pattern", "only allowed for string parameters")
+		}
+		if param.Min != nil || param.Max != nil {
+			add(prefix+".min", "only allowed for int parameters")
+		}
+		if param.Default != nil {
+			text, ok := param.Default.(string)
+			if !ok {
+				add(prefix+".default", "must be a string")
+			} else if _, exists := seen[text]; !exists {
+				add(prefix+".default", fmt.Sprintf("must be one of %s", strings.Join(param.Values, ", ")))
+			}
+		}
+	case "bool":
+		if param.Values != nil {
+			add(prefix+".values", "only allowed for enum parameters")
+		}
+		if param.Pattern != "" {
+			add(prefix+".pattern", "only allowed for string parameters")
+		}
+		if param.Min != nil || param.Max != nil {
+			add(prefix+".min", "only allowed for int parameters")
+		}
+		if param.Default != nil {
+			if _, ok := param.Default.(bool); !ok {
+				add(prefix+".default", "must be a boolean")
+			}
+		}
+	default:
+		add(prefix+".type", "must be int, string, enum or bool")
+	}
+}
+
+func outOfIntRange(value int, min, max *int) bool {
+	if min != nil && value < *min {
+		return true
+	}
+	if max != nil && value > *max {
+		return true
+	}
+	return false
+}
+
+func intRangeMessage(min, max *int) string {
+	switch {
+	case min != nil && max != nil:
+		return fmt.Sprintf("must be between %d and %d", *min, *max)
+	case min != nil:
+		return fmt.Sprintf("must be at least %d", *min)
+	case max != nil:
+		return fmt.Sprintf("must not exceed %d", *max)
+	default:
+		return "is out of range"
+	}
+}
+
+func validateSource(prefix string, source Source, allowedHosts map[string]struct{}, add func(string, string)) {
+	if source.Kind != "archive" && source.Kind != "git" && source.Kind != "apt_repo" {
+		add(prefix+".kind", "must be archive, git or apt_repo")
+	}
+
+	if source.URL == "" {
+		add(prefix+".url", "url is required")
+	} else {
+		parsed, err := url.Parse(source.URL)
+		if err != nil {
+			add(prefix+".url", "must be a valid URL: "+err.Error())
+		} else {
+			if parsed.Scheme != "https" {
+				add(prefix+".url", "must use https")
+			}
+			host := strings.ToLower(parsed.Hostname())
+			if host == "" {
+				add(prefix+".url", "must include a host")
+			} else if _, allowed := allowedHosts[host]; !allowed {
+				add(prefix+".url", fmt.Sprintf("host %q is not allowed", host))
+			}
+		}
+	}
+
+	switch source.Kind {
+	case "archive":
+		if !sha256Pattern.MatchString(source.SHA256) {
+			add(prefix+".sha256", "must be 64 lowercase hex characters")
+		}
+		if source.Commit != "" {
+			add(prefix+".commit", "not allowed for archive sources")
+		}
+		if source.Fingerprint != "" {
+			add(prefix+".fingerprint", "not allowed for archive sources")
+		}
+	case "git":
+		if !commitPattern.MatchString(source.Commit) {
+			add(prefix+".commit", "must be a 40 or 64 character lowercase hex commit SHA")
+		}
+		if source.SHA256 != "" {
+			add(prefix+".sha256", "not allowed for git sources")
+		}
+		if source.Fingerprint != "" {
+			add(prefix+".fingerprint", "not allowed for git sources")
+		}
+	case "apt_repo":
+		if strings.TrimSpace(source.Fingerprint) == "" {
+			add(prefix+".fingerprint", "fingerprint is required for apt_repo sources")
+		}
+		if source.SHA256 != "" {
+			add(prefix+".sha256", "not allowed for apt_repo sources")
+		}
+		if source.Commit != "" {
+			add(prefix+".commit", "not allowed for apt_repo sources")
+		}
+	}
+}
+
+func validateAction(prefix string, action Action, sourceKinds map[string]string, add func(string, string)) {
+	switch action.Do {
+	case "fetch_archive":
+		validateSourceReference(prefix+".source", action.Source, "archive", sourceKinds, add)
+		validateDest(prefix+".dest", action.Dest, add)
+		if action.StripComponents < 0 || action.StripComponents > 3 {
+			add(prefix+".strip_components", "must be between 0 and 3")
+		}
+		rejectFields(prefix, []bool{
+			action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+		}, add)
+	case "git_checkout":
+		validateSourceReference(prefix+".source", action.Source, "git", sourceKinds, add)
+		validateDest(prefix+".dest", action.Dest, add)
+		rejectFields(prefix, []bool{
+			action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+		}, add)
+	case "write_template":
+		if action.Template == "" {
+			add(prefix+".template", "template is required")
+		} else if !templateIDPattern.MatchString(action.Template) {
+			add(prefix+".template", "must match ^[A-Za-z0-9][A-Za-z0-9._-]*$")
+		}
+		validateDest(prefix+".dest", action.Dest, add)
+		rejectFields(prefix, []bool{
+			action.Source != "", action.StripComponents != 0, action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+		}, add)
+	case "systemd_enable":
+		validateUnit(prefix+".unit", action.Unit, add)
+		rejectFields(prefix, []bool{
+			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
+		}, add)
+	case "user_create":
+		if !userNamePattern.MatchString(action.Name) {
+			add(prefix+".name", "must match ^[a-z_][a-z0-9_-]*$")
+		}
+		rejectFields(prefix, []bool{
+			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Port != 0, action.Proto != "",
+		}, add)
+	case "firewall_allow":
+		if action.Port < 1 || action.Port > 65535 {
+			add(prefix+".port", "must be between 1 and 65535")
+		}
+		if action.Proto != "tcp" && action.Proto != "udp" {
+			add(prefix+".proto", "must be tcp or udp")
+		}
+		rejectFields(prefix, []bool{
+			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "",
+		}, add)
+	default:
+		add(prefix+".do", fmt.Sprintf("unknown action %q", action.Do))
+	}
+}
+
+func rejectFields(prefix string, unexpected []bool, add func(string, string)) {
+	for _, present := range unexpected {
+		if present {
+			add(prefix, "contains fields not allowed for this action")
+			return
+		}
+	}
+}
+
+func validateSourceReference(field, sourceID, requiredKind string, sourceKinds map[string]string, add func(string, string)) {
+	if sourceID == "" {
+		add(field, "source is required")
+		return
+	}
+	kind, exists := sourceKinds[sourceID]
+	if !exists {
+		add(field, fmt.Sprintf("unknown source %q", sourceID))
+		return
+	}
+	if kind != requiredKind {
+		add(field, fmt.Sprintf("source %q must be of kind %s", sourceID, requiredKind))
+	}
+}
+
+func validateDest(field, dest string, add func(string, string)) {
+	if !destPattern.MatchString(dest) {
+		add(field, "must match ^/[A-Za-z0-9._/+-]{1,200}$")
+		return
+	}
+	for _, segment := range strings.Split(dest, "/") {
+		if segment == ".." {
+			add(field, "must not contain a .. segment")
+			return
+		}
+	}
+}
+
+func validateUnit(field, unit string, add func(string, string)) {
+	if !unitPattern.MatchString(unit) {
+		add(field, `must match ^[a-z0-9@._-]{1,100}\.service$`)
+	}
+}
+
+func validateCheck(prefix string, check Check, add func(string, string)) {
+	hasUnit := check.Unit != ""
+	hasMethod := check.Method != ""
+	hasPort := check.Port != 0
+	hasPath := check.Path != ""
+	hasExpect := len(check.Expect) > 0
+	hasSHA := check.SHA256 != ""
+
+	switch check.Kind {
+	case "systemd_active":
+		validateUnit(prefix+".unit", check.Unit, add)
+		if hasMethod || hasPort || hasPath || hasExpect || hasSHA {
+			add(prefix, "contains fields not allowed for systemd_active")
+		}
+	case "tcp_listen":
+		if check.Port < 1 || check.Port > 65535 {
+			add(prefix+".port", "must be between 1 and 65535")
+		}
+		if hasUnit || hasMethod || hasPath || hasExpect || hasSHA {
+			add(prefix, "contains fields not allowed for tcp_listen")
+		}
+	case "http_get":
+		if check.Port < 1 || check.Port > 65535 {
+			add(prefix+".port", "must be between 1 and 65535")
+		}
+		if check.Method != "" && check.Method != "GET" {
+			add(prefix+".method", "must be GET")
+		}
+		validateHTTPPath(prefix+".path", check.Path, add)
+		if len(check.Expect) == 0 {
+			add(prefix+".expect", "at least one expected HTTP status is required")
+		}
+		for i, status := range check.Expect {
+			if status < 100 || status > 599 {
+				add(fmt.Sprintf("%s.expect[%d]", prefix, i), "must be an HTTP status between 100 and 599")
+			}
+		}
+		if hasUnit || hasSHA {
+			add(prefix, "contains fields not allowed for http_get")
+		}
+	case "file_sha256":
+		validateSafePath(prefix+".path", check.Path, add)
+		if !sha256Pattern.MatchString(check.SHA256) {
+			add(prefix+".sha256", "must be 64 lowercase hex characters")
+		}
+		if hasUnit || hasMethod || hasPort || hasExpect {
+			add(prefix, "contains fields not allowed for file_sha256")
+		}
+	case "cluster_members":
+		if hasUnit || hasMethod || hasPort || hasPath || hasExpect || hasSHA {
+			add(prefix, "contains fields not allowed for cluster_members")
+		}
+	default:
+		add(prefix+".kind", "must be one of systemd_active, tcp_listen, http_get, file_sha256, cluster_members")
+	}
+}
+
+func validateHTTPPath(field, path string, add func(string, string)) {
+	if path == "" {
+		add(field, "path is required")
+		return
+	}
+	if !strings.HasPrefix(path, "/") {
+		add(field, "path must start with /")
+		return
+	}
+	if strings.IndexFunc(path, func(r rune) bool {
+		return r <= 0x20 || r == 0x7f
+	}) >= 0 {
+		add(field, "path must not contain whitespace or control characters")
+	}
+}
+
+func validateSafePath(field, path string, add func(string, string)) {
+	if path == "" {
+		add(field, "path is required")
+		return
+	}
+	if !strings.HasPrefix(path, "/") {
+		add(field, "path must start with /")
+		return
+	}
+	if strings.IndexFunc(path, func(r rune) bool {
+		return r <= 0x20 || r == 0x7f
+	}) >= 0 {
+		add(field, "path must not contain whitespace or control characters")
+		return
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == ".." {
+			add(field, "must not contain a .. segment")
+			return
+		}
+	}
+}

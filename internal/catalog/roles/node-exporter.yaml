@@ -1,0 +1,33 @@
+role: node-exporter
+version: 1
+tier: curated
+summary: Prometheus node exporter metrics endpoint on TCP 9100
+sources:
+  - id: node-exporter
+    kind: archive
+    url: https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz
+    sha256: 6809dd0b3ec45fd6e992c19071d6b5253aed3ead7bf0686885a51d85c6643c66
+actions:
+  - do: fetch_archive
+    source: node-exporter
+    dest: /opt/node_exporter
+    strip_components: 1
+  - do: write_template
+    template: node-exporter.service
+    dest: /etc/systemd/system/node_exporter.service
+  - do: systemd_enable
+    unit: node_exporter.service
+expose:
+  - port: 9100
+    proto: tcp
+    name: metrics
+provides: [metrics-endpoint]
+checks:
+  - kind: systemd_active
+    unit: node_exporter.service
+  - kind: tcp_listen
+    port: 9100
+  - kind: http_get
+    port: 9100
+    path: /metrics
+    expect: [200]
