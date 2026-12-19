@@ -32,7 +32,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0023](0023-proveedor-llmapi-openai-compatible.md) | Proveedor LLM `llmapi` OpenAI-compatible, modelo `deepseek-v4.1-flash-1214-economy` | aceptada |
 | [0024](0024-precios-costos-visibles.md) | Precios y costo visibles (tokens y USD) | aceptada |
 | [0025](0025-catalogo-de-roles-como-datos.md) | Catálogo de roles como datos; el LLM elige y parametriza | aceptada (T0/T1) |
-| [0026](0026-acciones-tipadas.md) | Acciones tipadas: conjunto cerrado compilado a plantillas fijas | **propuesta** |
+| [0026](0026-acciones-tipadas.md) | Acciones tipadas ejecutadas por un intérprete fijo (fail-closed) | aceptada (spike V2) |
 | [0027](0027-fuentes-externas-pinneadas.md) | Fuentes externas pinneadas y despliegue de repositorios | aceptada (solo modo A) |
 | [0028](0028-redes-multi-vm-sin-root.md) | Redes multi-VM sin privilegios: repetidor L2 en Go sobre `dgram` de QEMU | aceptada (spike V1) |
 | [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | **propuesta** |

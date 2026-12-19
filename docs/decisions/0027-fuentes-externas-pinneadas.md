@@ -15,6 +15,9 @@ cadena de suministro. Hay dos cosas muy distintas: **traer** el código y **ejec
 - Toda fuente externa es un `source` tipado y **pinneado**: `git` (URL + commit SHA completo, nunca rama o tag),
   `archive` (URL + sha256), `apt_repo` (URL + huella de la clave). Hosts contra una **allowlist configurable**.
   Sin pin no hay build.
+  **El control de integridad real es el pin (sha256 o commit), no el host**: el spike V2 mostró que las
+  descargas siguen redirecciones a otros hosts (la allowlist solo valida la URL inicial), así que la allowlist
+  es defensa en profundidad y la verificación del hash ocurre antes de extraer (ADR-0026).
 - **Modo A (por defecto, seguro):** el repo se copia a una ruta y lo instala un **rol curado** (por ejemplo un
   rol `static-site` o `systemd-service` con parámetros tipados). El código del repo no corre durante el build.
 - **Modo B (opt-in, riesgoso):** el repo define comandos de build/arranque. Solo con `--allow-repo-code`

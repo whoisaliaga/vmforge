@@ -1,6 +1,9 @@
 # ADR-0002 — Readiness por centinela de cloud-init
 
-**Estado:** aceptada · 2026-12-19
+**Estado:** aceptada · 2026-12-19 · **Nota (spike V2, ADR-0026):** cuando la spec o el rol tiene acciones,
+`boot-finished` **no basta**: apareció aunque la instalación falló. Entonces `WaitReady` exige además el
+marcador `/var/lib/vmforge/actions.ok` (listo), trata `actions.failed` como error de build con su motivo, y si no
+aparece ninguno espera hasta el timeout duro. Sin acciones (specs de v1) el criterio no cambia.
 
 ## Contexto
 

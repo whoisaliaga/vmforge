@@ -32,7 +32,8 @@ decirlo antes de construir (ADR-0029), no fallar a mitad.
    servicios, puertos que expone, qué *provee* y qué *requiere* de otros nodos, y los **checks** que aporta.
 2. **Acciones tipadas** (conjunto cerrado, código revisado): `apt_install`, `fetch_archive` (URL + sha256),
    `git_checkout` (URL + commit SHA), `write_template` (plantilla fija + parámetros tipados),
-   `systemd_enable`, `user_create`. El renderer las compila a plantillas fijas de cloud-init (extiende ADR-0015).
+   `systemd_enable`, `user_create`. Se escriben como **datos** (`actions.json`) y las ejecuta un **intérprete fijo y
+   revisado** que falla cerrado (ADR-0026): el spike V2 mostró que un `runcmd` que falla NO detiene a los siguientes.
 3. **Topology**: nodos (nombre, rol, `count`, recursos), redes virtuales (tipo, CIDR) y adjuntos.
    `count: 3` expande a `worker-1..3`. El orden de arranque sale de `requires/provides`.
 4. **Source**: contenido externo **pinneado** (repo@SHA, archivo+sha256, repo apt con huella de clave).

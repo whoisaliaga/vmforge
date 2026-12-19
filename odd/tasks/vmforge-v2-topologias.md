@@ -17,7 +17,7 @@ S4 — Orden aceptado por el usuario (L1, verbatim): «Si acepto ese orden» —
 S5 — Se heredan de v1: S3.1 «El LLM no ejecuta nada. Solo rellena una especificación tipada y validada.»; S5 «Sin comandos arbitrarios ni scripts libres en la spec.»; ADR-0005 (línea base con el mismo arnés); ADR-0012 (verificación sin privilegios, por comportamiento).
 
 A1 — [Assumption] El catálogo de roles es un conjunto de recetas YAML versionadas y revisadas; el LLM no las autora en tiempo de ejecución (ADR-0025, pendiente de confirmación).
-A2 — [Assumption] Acciones de instalación = conjunto cerrado y tipado compilado a plantillas fijas (ADR-0026).
+A2 — [Assumption] Acciones de instalación = conjunto cerrado y tipado, escrito como datos y ejecutado por un intérprete fijo que falla cerrado (ADR-0026, validado por el spike V2; la idea inicial de compilar a `runcmd` fue descartada con evidencia).
 A3 — [Assumption] Todo contenido externo se pinnea (commit SHA completo / sha256 / huella de clave) y pasa allowlist de hosts (ADR-0027).
 A4 — [Assumption] Redes multi-VM sin root: repetidor L2 en Go sobre `dgram` de QEMU en loopback (decidido por el spike V1, ADR-0028); multicast descartado.
 A5 — [Assumption] La política valida la suma de recursos contra el host antes de bootear (ADR-0029).
@@ -28,11 +28,11 @@ A8 — [Assumption] Plataformas pesadas (OpenStack completo) quedan fuera del al
 ## Tasks
 
 - V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: done (evidencia D5; ADR-0028 aceptada).
-- V2 — Spike de instalación por acciones tipadas en 1 VM (`fetch_archive` con sha256 + `write_template` + `systemd_enable`) y medir tiempos. Linked: S2, A2. Route: inline. Status: pending.
+- V2 — Spike de instalación por acciones tipadas en 1 VM (`fetch_archive` con sha256 + `write_template` + `systemd_enable`) y medir tiempos. Linked: S2, A2. Route: inline. Status: done (evidencia D6; ADR-0026 reescrita y aceptada).
 - V3 — Confirmar con el usuario ADR-0025 y ADR-0027. Linked: S1, S2, A1, A3. Route: parent. Status: done (evidencia D4; ADR-0025 y ADR-0027 aceptadas; 0026/0029/0030/0031 se aceptan al implementarse, 0028 tras V1).
 - V4 — `docs/verification.md` v2: checks por rol y cross-node, manifest por topología. Linked: S3, A6. Route: inline. Status: pending.
 - V5 — `internal/catalog` (cargador/validador de roles, tiers, params tipados) y `internal/topology` (tipos, expansión `count`, validación, presupuesto de recursos). Linked: S1, A1, A5. Route: worker. Status: pending.
-- V6 — Acciones tipadas + renderer v2 (compila acciones a plantillas fijas, runcmd en forma de lista) con tests de no-fuga de texto libre. Linked: S5, A2, A3. Route: worker. Status: pending.
+- V6 — Intérprete `vmforge-actions` embebido (fail-closed, marcadores ok/failed) + renderer v2 que escribe `actions.json`/`write_files`; `WaitReady` con marcador (ADR-0002 nota); migrar `ufw` de ADR-0015 al intérprete; tests de no-fuga de texto libre. Linked: S5, A2, A3. Route: worker. Status: pending.
 - V7 — Runner multi-VM + `Network` (backend elegido en V1), orden de arranque desde provides/requires. Linked: A4. Route: worker. Status: pending.
 - V8 — Verify v2 (checks por rol, `reach` cross-node) y pipeline/manifest por topología; `vmforge verify` offline para topologías. Linked: S3, A6. Route: worker. Status: pending.
 - V9 — LLM: `submit_topology` + `report_unsupported`, prefijo estable del catálogo, métricas de costo (ADR-0024). Linked: A7. Route: worker. Status: pending.
@@ -48,6 +48,8 @@ L2 (2026-12-19) — Contexto previo del usuario relevante (ver `odd/tasks/vmforg
 D1 (2026-12-19) — Medición del host para el diseño: QEMU 11.0.3 con netdev `socket, stream, dgram, hubport, passt, user, tap, bridge`; sin libvirt/OVS/brctl; `/dev/net/tun` presente pero tap/bridge exigen CAP_NET_ADMIN; nested virt: sí; 16 CPUs; 14 GB RAM (≈9 libres). → ADR-0028 (redes sin root) y ADR-0029 (presupuesto).
 
 D2 (2026-12-19) — Hallazgo de seguridad: el código no lee `.env` (solo variables de entorno) y `.gitignore` no lo ignoraba. Se agregan reglas `.env` y `.env.*` a `.gitignore`. La política de seguridad del entorno bloqueó crear la plantilla de variables en un archivo sensible; la plantilla se entrega por chat y queda pendiente decidir (a) un cargador de entorno propio o (b) `source` manual.
+
+D6 (2026-12-19) — V2 cerrado (spike de acciones, código descartable en /tmp; artefacto real node_exporter 1.8.2, 10,7 MB, sha256 6809dd0b…). Medido en 2 VMs (A hash correcto, B hash alterado): (Q1) un `runcmd` que falla NO detiene a los siguientes; (Q2) `boot-finished` aparece aunque la instalación falle (B: `cloud-init status: error`, A: `degraded` por un fallo deliberado); (Q3) el intérprete Python falla cerrado: B sin `/opt/node_exporter`, servicio inactive, `actions.failed` con el motivo; A: hash verificado, extraído, servicio active, `:9100/metrics` responde; listas a ~24,7 s. También: la VM tiene salida a Internet por red `user`; `/var/log/cloud-init-output.log` no es legible sin privilegios (el motivo se expone por marcador). Decisiones: ADR-0026 reescrita (intérprete fijo, no runcmd por acción), nota en ADR-0002 (readiness con marcador), nota en ADR-0027 (la integridad la da el pin; la allowlist solo valida la URL inicial).
 
 D5 (2026-12-19) — V1 cerrado (spike de red, código descartable en /tmp): 3 VMs en L2 10.10.0.0/24 sin root. Multicast: 0% pérdida, RTT 0,47–0,75 ms, listas en 22,7–24,1 s, pero se une al grupo en la interfaz física `wlp0s20f3` (no en `lo`) → fuga a la LAN. Repetidor Go + `dgram` loopback: 0% pérdida, RTT 0,68–1,10 ms, listas en 24,3–25,7 s, aislado en loopback. Decisión: repetidor Go (ADR-0028 aceptada). Nota: la base cacheada en /tmp se había borrado; se re-descargó con SHA-256 igual al pin (8b30889c…). Spike con semilla HTTP + runcmd; el camino de producción (seed ISO + network-config por MAC) se confirma en V7.
 

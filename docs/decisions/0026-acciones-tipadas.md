@@ -1,34 +1,58 @@
-# ADR-0026 — Acciones tipadas: conjunto cerrado compilado a plantillas fijas
+# ADR-0026 — Acciones tipadas ejecutadas por un intérprete fijo (fail-closed)
 
-**Estado:** propuesta · 2026-12-19 · extiende ADR-0015
+**Estado:** aceptada · 2026-12-19 · evidencia: spike V2 · reemplaza la versión inicial de este ADR
+(que compilaba cada acción a una entrada de `runcmd`) · extiende ADR-0015
 
 ## Contexto
 
-Instalar ONOS, k3s o un servicio propio necesita más que `packages:`: descargar un archivo, extraerlo,
-escribir una configuración, habilitar un servicio. ADR-0015 permite `runcmd` solo con plantillas fijas y valores
-tipados (puerto entero, proto enum). Hay que generalizarlo sin abrir shell libre.
+Instalar ONOS, k3s o un servicio propio necesita más que `packages:`: descargar un archivo, verificarlo,
+extraerlo, habilitar un servicio. ADR-0015 permite `runcmd` solo con plantillas fijas y valores tipados.
+La propuesta inicial de este ADR compilaba cada acción a su propio `runcmd` en forma de lista.
+
+## Evidencia (spike V2: 2 VMs, base Ubuntu 24.04 pinneada, artefacto real de 10,7 MB)
+
+- **Un `runcmd` que falla NO detiene a los siguientes** (medido en ambas VMs: tras `sha256sum -c` fallido, el
+  comando posterior corrió igual). Con `runcmd` por acción, un hash inválido **no frenaría la extracción** del
+  archivo adulterado. Esa propuesta es insegura y queda descartada.
+- **`boot-finished` aparece aunque la instalación falle** (presente en la VM con el hash alterado). El criterio
+  de readiness del ADR-0002 no basta cuando hay acciones.
+- Un **intérprete fijo** (Python de la biblioteca estándar, ya presente en la imagen porque cloud-init lo
+  requiere; Python 3.12 en Ubuntu 24.04) **falla cerrado**: con el hash alterado no creó `/opt/node_exporter`,
+  el servicio quedó `inactive` y dejó `/var/lib/vmforge/actions.failed` con
+  `sha256 mismatch: expected 0809… got 6809…`. Con el hash correcto: verificó, extrajo, activó el servicio y
+  `:9100/metrics` respondió.
+- `cloud-init status` pasó a `error` con el fallo del intérprete (y a `degraded` por un fallo de `runcmd`
+  deliberado), pero un marcador explícito es más claro y legible sin privilegios.
+- El costo de la acción es bajo: VM lista a ~24,7 s de reloj, incluida la descarga de 10,7 MB y la extracción.
 
 ## Decisión
 
-Los roles solo pueden usar un **conjunto cerrado de acciones**, implementado en Go y revisado:
-
-`apt_install`, `apt_repo` (URL + huella de clave), `fetch_archive` (URL + sha256), `git_checkout`
-(URL + commit SHA), `write_template` (plantilla del catálogo + parámetros tipados), `systemd_enable`,
-`user_create`, `firewall_allow`.
-
-- Cada acción tiene **plantilla fija** y parámetros con validación estricta (regex de ruta, URL contra allowlist
-  de hosts, sha256 hexadecimal de 64 caracteres, SHA de commit de 40/64 hex).
-- El renderer emite `runcmd` en **forma de lista** (argv; cloud-init la cita), nunca concatenando texto libre.
-- Las plantillas de archivos (`write_template`) viven en el catálogo; los parámetros se escapan por contexto.
-- Nada de la spec ni del rol llega a un shell como string libre; hay tests que lo verifican (como en T4).
+- Las acciones de **tiempo de ejecución** son **datos**, no comandos: un `actions.json` que el renderer escribe con
+  `write_files`. Las ejecuta **un único intérprete fijo y revisado**, `vmforge-actions`, embebido en el binario de
+  vmforge y escrito con `write_files`. `runcmd` contiene **una sola entrada fija** que lo invoca.
+- Acciones de ejecución: `fetch_archive` (URL + sha256 + destino + `strip_components`), `git_checkout`
+  (URL + commit SHA), `systemd_enable`, `user_create`, `firewall_allow`. Todo valor se valida con regex estrictas;
+  la extracción usa `tarfile` con `filter="data"`; sin shell en ninguna parte.
+- **Fail-closed y verificable**: la primera falla detiene la ejecución, escribe
+  `/var/lib/vmforge/actions.failed` (motivo legible por un usuario sin privilegios) y sale con error; el éxito
+  escribe `/var/lib/vmforge/actions.ok`.
+- Lo que se puede resolver **en tiempo de render** sigue siendo declarativo de cloud-init: `packages:`, `users:`,
+  `write_files:` (`write_template` se renderiza en el host, no es una acción de ejecución).
+- La integridad la da el **pin** (sha256 o commit), no el host de origen (ver ADR-0027).
 
 ## Consecuencias
 
-- La superficie de ejecución es auditable: son N acciones, no N scripts.
-- Una necesidad que ninguna acción cubre se resuelve **agregando una acción revisada**, no un escape de shell.
-- Mantiene vigente S5 («sin comandos arbitrarios ni scripts libres en la spec»).
+- Un único componente de ejecución para auditar (el intérprete), con pruebas unitarias y el smoke por rol.
+- Una necesidad nueva se resuelve agregando una acción revisada al intérprete, no un escape de shell.
+- Dependencia de Python 3 en la imagen: está garantizado en Ubuntu con cloud-init; otras distros se evalúan aparte.
+- `firewall_allow` y los `ufw` de ADR-0015 hoy son `runcmd` con la semántica de «seguir tras fallo»; se migran al
+  intérprete en V6 (los checks `fw.*` ya detectan el fallo, pero fallar cerrado es mejor).
+- ADR-0002 se ajusta: con acciones, readiness exige además el marcador (ver nota en ese ADR).
 
 ## Alternativas descartadas
 
-- **Campo `script:` en el rol**: es el `runcmd` libre que ADR-0004/0015 evitan.
-- **Ansible/Chef/Puppet**: dependencia pesada y superficie de ejecución mayor que un conjunto cerrado propio.
+- **`runcmd` por acción (propuesta inicial)**: no falla cerrado (medido).
+- **Encadenar con `&&` en un shell**: reintroduce shell y concatenación de texto.
+- **Un binario estático propio en la imagen**: más robusto a largo plazo, pero exige compilar, firmar y entregar
+  otro artefacto; el intérprete Python cumple hoy y se puede reemplazar sin cambiar el contrato de `actions.json`.
+- **Ansible/Chef/Puppet**: dependencia pesada y superficie de ejecución mayor.
