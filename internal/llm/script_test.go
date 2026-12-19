@@ -2,12 +2,13 @@ package llm
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/anthropics/anthropic-sdk-go"
 )
 
 func TestStripScriptCodeFences(t *testing.T) {
@@ -31,43 +32,47 @@ func TestStripScriptCodeFences(t *testing.T) {
 	}
 }
 
-func TestClaudeGenerateScriptUsesPlainTextAndTracksTokenUsage(t *testing.T) {
-	service := &recordingMessageService{response: &anthropic.Message{
-		Content: []anthropic.ContentBlockUnion{{Type: "text", Text: "```bash\napt-get update\n```"}},
-		Usage:   anthropic.Usage{InputTokens: 10, CacheCreationInputTokens: 2, CacheReadInputTokens: 3, OutputTokens: 7},
-	}}
-	generator := &Claude{messages: service, model: anthropic.Model("test-model")}
-	script, err := generator.GenerateScript(context.Background(), "Servidor con Nginx")
+func TestClientGenerateScriptUsesPlainCompletionAndTracksUsage(t *testing.T) {
+	var request chatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		response := fmt.Sprintf(`{"choices":[{"message":{"content":%s}}],"usage":{"prompt_tokens":15,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":3}}}`, mustJSONString(t, "```bash\napt-get update\n```"))
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+	t.Setenv("LLM_BASE_URL", server.URL)
+	t.Setenv("LLM_API_KEY", "test-key")
+	t.Setenv("VMFORGE_MODEL", "")
+	client, err := NewClient(Options{Model: "test-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	script, err := client.GenerateScript(context.Background(), "Servidor con Nginx")
 	if err != nil {
 		t.Fatalf("GenerateScript() error = %v", err)
 	}
 	if script != "apt-get update\n" {
 		t.Errorf("GenerateScript() = %q, want script without fences", script)
 	}
-	if len(service.params.Tools) != 0 {
-		t.Errorf("script request unexpectedly uses tools: %#v", service.params.Tools)
+	if request.Model != "test-model" || len(request.Tools) != 0 || request.ToolChoice != nil {
+		t.Errorf("script request unexpectedly uses tools or wrong model: %#v", request)
 	}
-	if len(service.params.System) != 1 || !strings.Contains(strings.ToLower(service.params.System[0].Text), "bash") {
-		t.Errorf("script request system prompt = %#v, want direct bash instructions", service.params.System)
+	if len(request.Messages) != 2 || !strings.Contains(strings.ToLower(request.Messages[0].Content), "bash") || !strings.Contains(request.Messages[1].Content, "Servidor con Nginx") {
+		t.Errorf("script request messages = %#v, want direct bash instructions and prompt", request.Messages)
 	}
-	usage := generator.Usage()
-	if usage.TokensIn != 15 || usage.TokensOut != 7 {
-		t.Errorf("Usage() = %#v, want 15 input and 7 output tokens", usage)
+	if usage := client.Usage(); usage != (TokenUsage{TokensIn: 15, TokensOut: 7, CacheTokens: 3}) {
+		t.Errorf("Usage() = %#v, want mapped script tokens", usage)
 	}
 }
 
-func TestClaudeGenerateScriptRejectsEmptyResponse(t *testing.T) {
-	service := &recordingMessageService{response: &anthropic.Message{}}
-	generator := &Claude{messages: service, model: DefaultModel}
-	if _, err := generator.GenerateScript(context.Background(), "prompt"); err == nil || !strings.Contains(err.Error(), "text") {
+func TestClientGenerateScriptRejectsEmptyResponse(t *testing.T) {
+	client := newClientWithResponse(t, `{"choices":[{"message":{"content":""}}]}`)
+	if _, err := client.GenerateScript(context.Background(), "prompt"); err == nil || !strings.Contains(err.Error(), "text") {
 		t.Fatalf("GenerateScript() error = %v, want missing text error", err)
-	}
-
-	wantErr := errors.New("API unavailable")
-	service = &recordingMessageService{err: wantErr}
-	generator = &Claude{messages: service, model: DefaultModel}
-	if _, err := generator.GenerateScript(context.Background(), "prompt"); !errors.Is(err, wantErr) {
-		t.Fatalf("GenerateScript() API error = %v, want wrapped error", err)
 	}
 }
 

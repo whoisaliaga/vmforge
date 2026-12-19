@@ -19,6 +19,8 @@ type PromptResult struct {
 	Duration                time.Duration `json:"duration"`
 	TokensIn                int64         `json:"tokens_in"`
 	TokensOut               int64         `json:"tokens_out"`
+	CacheTokens             int64         `json:"cache_tokens"`
+	CostUSD                 *float64      `json:"cost_usd,omitempty"`
 	PolicyViolationsBlocked int           `json:"policy_violations_blocked"`
 	Error                   string        `json:"error,omitempty"`
 }
@@ -32,6 +34,8 @@ type ArmReport struct {
 	TotalDuration           time.Duration  `json:"total_duration"`
 	TokensIn                int64          `json:"tokens_in"`
 	TokensOut               int64          `json:"tokens_out"`
+	CacheTokens             int64          `json:"cache_tokens"`
+	CostUSD                 *float64       `json:"cost_usd,omitempty"`
 	PolicyViolationsBlocked int            `json:"policy_violations_blocked"`
 	Results                 []PromptResult `json:"results"`
 }
@@ -50,6 +54,8 @@ type Arm interface {
 // Aggregate computes arm-level metrics from per-prompt results without side effects.
 func Aggregate(arm string, results []PromptResult) ArmReport {
 	report := ArmReport{Arm: arm, Results: append([]PromptResult(nil), results...)}
+	var totalCost float64
+	hasCost := false
 	for _, result := range results {
 		if result.FirstAttemptSuccess {
 			report.FirstAttemptSuccessRate++
@@ -61,6 +67,11 @@ func Aggregate(arm string, results []PromptResult) ArmReport {
 		report.TotalDuration += result.Duration
 		report.TokensIn += result.TokensIn
 		report.TokensOut += result.TokensOut
+		report.CacheTokens += result.CacheTokens
+		if result.CostUSD != nil {
+			totalCost += *result.CostUSD
+			hasCost = true
+		}
 		report.PolicyViolationsBlocked += result.PolicyViolationsBlocked
 	}
 	if len(results) > 0 {
@@ -68,6 +79,9 @@ func Aggregate(arm string, results []PromptResult) ArmReport {
 		report.FirstAttemptSuccessRate /= count
 		report.SuccessRate /= count
 		report.MeanRetries /= count
+	}
+	if hasCost {
+		report.CostUSD = &totalCost
 	}
 	return report
 }
@@ -122,21 +136,38 @@ func RunSuite(ctx context.Context, suite []Prompt, arms ...Arm) (Report, error) 
 // RenderTable renders a deterministic Markdown comparison of all arms.
 func RenderTable(report Report) string {
 	var output strings.Builder
-	output.WriteString("| Arm | First-attempt success | Success | Mean retries | Total duration | Tokens in | Tokens out | Policy violations blocked |\n")
-	output.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	output.WriteString("| Arm | First-attempt success | Success | Mean retries | Total duration | Tokens in | Tokens out | Cache tokens | Cost (USD) | Policy violations blocked |\n")
+	output.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, arm := range report.Arms {
-		fmt.Fprintf(&output, "| %s | %.1f%% | %.1f%% | %.2f | %s | %d | %d | %d |\n",
-			arm.Arm,
-			100*arm.FirstAttemptSuccessRate,
-			100*arm.SuccessRate,
-			arm.MeanRetries,
-			arm.TotalDuration,
-			arm.TokensIn,
-			arm.TokensOut,
-			arm.PolicyViolationsBlocked,
-		)
+		renderArmRow(&output, arm)
+	}
+	if len(report.Arms) > 0 {
+		var results []PromptResult
+		for _, arm := range report.Arms {
+			results = append(results, arm.Results...)
+		}
+		renderArmRow(&output, Aggregate("total", results))
 	}
 	return output.String()
+}
+
+func renderArmRow(output *strings.Builder, arm ArmReport) {
+	cost := "n/a"
+	if arm.CostUSD != nil {
+		cost = fmt.Sprintf("$%.6f", *arm.CostUSD)
+	}
+	fmt.Fprintf(output, "| %s | %.1f%% | %.1f%% | %.2f | %s | %d | %d | %d | %s | %d |\n",
+		arm.Arm,
+		100*arm.FirstAttemptSuccessRate,
+		100*arm.SuccessRate,
+		arm.MeanRetries,
+		arm.TotalDuration,
+		arm.TokensIn,
+		arm.TokensOut,
+		arm.CacheTokens,
+		cost,
+		arm.PolicyViolationsBlocked,
+	)
 }
 
 // RenderJSON returns the complete report as indented JSON with a trailing newline.

@@ -53,9 +53,11 @@ spec:
 		if len(arms) != 2 || arms[0].Name() != "vmforge" || arms[1].Name() != "baseline" {
 			t.Errorf("arms = %#v", arms)
 		}
+		vmforgeCost := 0.03364
+		baselineCost := 0.02
 		return eval.Report{Arms: []eval.ArmReport{
-			eval.Aggregate("vmforge", []eval.PromptResult{{Verified: true, FirstAttemptSuccess: true}}),
-			eval.Aggregate("baseline", []eval.PromptResult{{Verified: true, FirstAttemptSuccess: true}}),
+			eval.Aggregate("vmforge", []eval.PromptResult{{Verified: true, FirstAttemptSuccess: true, TokensIn: 100000, TokensOut: 50000, CacheTokens: 20000, CostUSD: &vmforgeCost}}),
+			eval.Aggregate("baseline", []eval.PromptResult{{Verified: true, FirstAttemptSuccess: true, TokensIn: 50000, TokensOut: 25000, CostUSD: &baselineCost}}),
 		}}, nil
 	})
 	var stdout, stderr bytes.Buffer
@@ -66,9 +68,9 @@ spec:
 		t.Fatalf("eval command error = %v, stderr %q", err, stderr.String())
 	}
 	if factoryCalls != 1 {
-		t.Errorf("generator factory calls = %d, want 1 shared Claude generator", factoryCalls)
+		t.Errorf("generator factory calls = %d, want 1 shared LLM generator", factoryCalls)
 	}
-	for _, fragment := range []string{"| vmforge |", "| baseline |", "100.0%"} {
+	for _, fragment := range []string{"| vmforge |", "| baseline |", "| total |", "100.0%", "100000", "$0.033640", "$0.020000", "$0.053640"} {
 		if !strings.Contains(stdout.String(), fragment) {
 			t.Errorf("eval stdout does not contain %q: %q", fragment, stdout.String())
 		}

@@ -39,6 +39,8 @@ func (a *VMForgeArm) Run(ctx context.Context, prompt Prompt) (result PromptResul
 	result.FirstAttemptSuccess = built.Verified && built.Attempts == 1
 	result.TokensIn = built.TokensIn
 	result.TokensOut = built.TokensOut
+	result.CacheTokens = built.CacheTokens
+	result.CostUSD = built.Manifest.CostUSD
 	result.PolicyViolationsBlocked = built.PolicyViolationsBlocked
 	return result, err
 }

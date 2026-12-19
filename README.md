@@ -17,7 +17,7 @@ go build ./cmd/vmforge
 ./vmforge validate examples/smoke.yaml
 
 # Generación, build y verificación a partir de un prompt.
-export ANTHROPIC_API_KEY="..."
+export LLM_API_KEY="..."
 ./vmforge build "Servidor Ubuntu con Nginx, Docker, usuario deploy con SSH solo por llave y firewall que solo permita 22 y 443"
 ```
 
@@ -35,8 +35,9 @@ Las imágenes y manifests se escriben por defecto en el directorio actual.
 - **QEMU**: `qemu-system-x86_64` y `qemu-img` disponibles en `PATH`.
 - **KVM recomendado**: acceso de lectura/escritura a `/dev/kvm`. Si no está disponible, vmforge avisa y usa emulación de QEMU (TCG), considerablemente más lenta.
 - **Red** para la primera descarga de la imagen cloud y para instalar los paquetes declarados desde los repositorios de Ubuntu. La base queda en caché y su SHA-256 se vuelve a comprobar antes de cada uso.
-- **`ANTHROPIC_API_KEY`** para los comandos que generan contenido con Claude: `build "<prompt>"`, `spec` y `eval`. No se necesita para `build --from`, `validate`, `verify` ni `manifest`.
-- **Modelo configurable**: `--model` tiene prioridad sobre `VMFORGE_MODEL`; si ambos están ausentes se usa `claude-sonnet-5-5`.
+- **`LLM_API_KEY`** para los comandos que generan contenido con el LLM: `build "<prompt>"`, `spec` y `eval`. No se necesita para `build --from`, `validate`, `verify` ni `manifest`.
+- **Modelo configurable**: `--model` tiene prioridad sobre `VMFORGE_MODEL`; si ambos están ausentes se usa `deepseek-v4.1-flash-1214-economy`.
+- **Endpoint OpenAI-compatible**: se usa `https://api.llmapi.ai/v1` por defecto. `LLM_BASE_URL` permite seleccionar otra raíz compatible; vmforge añade `/chat/completions`. Esta variable también permite apuntar los tests a un servidor `httptest`, sin red externa.
 
 La única base soportada en v1 está pineada por URL y checksum:
 
@@ -51,7 +52,7 @@ El CLI guarda la base en el directorio de caché del usuario (`os.UserCacheDir()
 
 ```mermaid
 flowchart TD
-    P[Prompt] --> L[internal/llm\nClaude + tool use]
+    P[Prompt] --> L[internal/llm\nchat completions + function calling]
     Y[YAML existente] --> S[internal/spec + internal/policy\nvalidación y políticas]
     L --> S
     S --> R[internal/render\ncloud-init declarativo]
@@ -78,7 +79,7 @@ flowchart TD
 | `internal/verify` | Derivación y ejecución de checks de paquetes, usuarios, servicios, puertos, firewall, SSH y red. |
 | `internal/manifest` | Persistencia y carga del reporte de auditoría, hashes y resultados. |
 | `internal/pipeline` | Orquestación de build, verificación offline, claves efímeras y bucle de corrección. |
-| `internal/llm` | Interfaz `SpecGenerator`, Claude con tool use, feedback y generación de scripts para la línea base. |
+| `internal/llm` | Interfaces `SpecGenerator`/`ScriptGenerator`, cliente HTTP OpenAI-compatible, function calling, uso y precios. |
 | `internal/eval` | Suite de prompts, brazos vmforge/baseline y métricas comparativas. |
 
 ## Referencia de la CLI
@@ -88,14 +89,14 @@ Tras `go build ./cmd/vmforge`, los comandos se ejecutan como `./vmforge` desde l
 ```bash
 # Prompt → spec → build → VM real → checks → imagen + manifest.
 ./vmforge build "Servidor Ubuntu con Nginx y usuario deploy"
-./vmforge build --model claude-sonnet-5-5 "Servidor Ubuntu con Nginx"
+./vmforge build --model deepseek-v4.1-flash-1214-economy "Servidor Ubuntu con Nginx"
 
 # Spec existente → build y verificación, sin LLM.
 ./vmforge build --from examples/smoke.yaml
 
 # Prompt → spec validada en JSON; no construye una imagen.
 ./vmforge spec "Servidor Ubuntu con Nginx"
-./vmforge spec --model claude-sonnet-5-5 "Servidor Ubuntu con Nginx"
+./vmforge spec --model deepseek-v4.1-flash-1214-economy "Servidor Ubuntu con Nginx"
 
 # Esquema + validación semántica + políticas; imprime OK si pasa.
 ./vmforge validate examples/web-deploy.yaml
@@ -108,19 +109,25 @@ Tras `go build ./cmd/vmforge`, los comandos se ejecutan como `./vmforge` desde l
 
 # Ejecuta los dos brazos de evaluación y muestra la tabla comparativa.
 ./vmforge eval --suite prompts/
-./vmforge eval --suite prompts/ --model claude-sonnet-5-5
+./vmforge eval --suite prompts/ --model deepseek-v4.1-flash-1214-economy
 ```
 
 Flags disponibles:
 
 | Comando | Flags |
 | --- | --- |
-| `build` | `--from <archivo>` selecciona una spec existente; `--model <modelo>` selecciona Claude para la forma con prompt. |
+| `build` | `--from <archivo>` selecciona una spec existente; `--model <modelo>` selecciona el LLM para la forma con prompt. |
 | `spec` | `--model <modelo>`. |
 | `eval` | `--suite <directorio>` (obligatorio) y `--model <modelo>` para ambos brazos. |
 | `validate`, `verify`, `manifest` | Sin flags propios. |
 
-`verify` exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`. `eval` ejecuta la suite de 30 prompts con API de Anthropic y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+`verify` exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+
+### Tokens y costo
+
+`spec` imprime su JSON por stdout y un resumen de tokens y USD por stderr. Los builds con prompt incluyen el mismo resumen, y `eval` muestra tokens de entrada, salida y caché, costo por brazo y total. El manifest registra `usage` (`tokens_in`, `tokens_out`, `cache_tokens`) y `cost_usd` cuando el modelo tiene precio conocido.
+
+Para `deepseek-v4.1-flash-1214-economy`, la tabla vigente en USD por millón de tokens es: entrada **0.12**, salida **0.48** y caché **0.002**. Los tokens cacheados incluidos en `prompt_tokens` se cobran solo a la tarifa de caché, no dos veces como entrada. Para un modelo sin precio configurado se muestran los tokens y se omite el costo en vez de estimarlo con datos inventados.
 
 ## Ejemplos de VMSpec
 
@@ -193,4 +200,4 @@ Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión 
 
 ## Decisiones técnicas
 
-El índice de las 22 decisiones de arquitectura está en [`docs/decisions/`](docs/decisions/README.md). En particular, [ADR-0010](docs/decisions/0010-un-solo-test-de-integracion.md) explica por qué hay un único smoke real y el resto de la suite usa pruebas deterministas.
+El índice de las 24 decisiones de arquitectura está en [`docs/decisions/`](docs/decisions/README.md). En particular, [ADR-0010](docs/decisions/0010-un-solo-test-de-integracion.md) explica por qué hay un único smoke real y el resto de la suite usa pruebas deterministas.

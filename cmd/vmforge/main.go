@@ -28,7 +28,7 @@ type evaluationRunner func(context.Context, []eval.Prompt, ...eval.Arm) (eval.Re
 
 func newRootCommand() *cobra.Command {
 	return newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
-		return llm.NewClaude(llm.Options{Model: model})
+		return llm.NewClient(llm.Options{Model: model})
 	})
 }
 
@@ -96,7 +96,7 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 		},
 	}
 	build.Flags().String("from", "", "build from an existing spec file")
-	build.Flags().String("model", "", "Claude model for prompt-based generation (or VMFORGE_MODEL)")
+	build.Flags().String("model", "", "LLM model for prompt-based generation (or VMFORGE_MODEL)")
 
 	generateSpec := &cobra.Command{
 		Use:   "spec <description>",
@@ -108,9 +108,31 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 			if err != nil {
 				return err
 			}
+			usageReporter, reportsUsage := generator.(llm.UsageReporter)
+			var usageBefore llm.TokenUsage
+			if reportsUsage {
+				usageBefore = usageReporter.Usage()
+			}
 			input, err := generator.Generate(cmd.Context(), args[0], nil)
 			if err != nil {
 				return fmt.Errorf("generate spec: %w", err)
+			}
+			if reportsUsage {
+				usageAfter := usageReporter.Usage()
+				usage := llm.TokenUsage{
+					TokensIn:    usageAfter.TokensIn - usageBefore.TokensIn,
+					TokensOut:   usageAfter.TokensOut - usageBefore.TokensOut,
+					CacheTokens: usageAfter.CacheTokens - usageBefore.CacheTokens,
+				}
+				resolvedModel := model
+				if identified, ok := generator.(llm.ModelIdentifier); ok {
+					resolvedModel = identified.Model()
+				}
+				var cost *float64
+				if value, ok := llm.CostUSD(usage, resolvedModel); ok {
+					cost = &value
+				}
+				fmt.Fprint(cmd.ErrOrStderr(), formatUsageLine(usage, cost))
 			}
 			if failures := pipeline.DryValidate(input); len(failures) > 0 {
 				printDryValidationFeedback(cmd.ErrOrStderr(), failures)
@@ -124,7 +146,7 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 			return nil
 		},
 	}
-	generateSpec.Flags().String("model", "", "Claude model (or VMFORGE_MODEL)")
+	generateSpec.Flags().String("model", "", "LLM model (or VMFORGE_MODEL)")
 	verifyCommand := &cobra.Command{
 		Use:   "verify <image>",
 		Short: "Re-run verification against a VM image",
@@ -159,7 +181,7 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 			}
 			scriptGenerator, ok := generator.(llm.ScriptGenerator)
 			if !ok {
-				return fmt.Errorf("configured Claude generator does not support direct script generation")
+				return fmt.Errorf("configured LLM generator does not support direct script generation")
 			}
 			report, err := runSuite(cmd.Context(), suite,
 				eval.NewVMForgeArm(generator, pipeline.Options{}),
@@ -173,7 +195,7 @@ func newRootCommandWithEvaluation(newGenerator generatorFactory, runSuite evalua
 		},
 	}
 	evalCommand.Flags().String("suite", "", "directory containing evaluation prompts")
-	evalCommand.Flags().String("model", "", "Claude model for both evaluation arms (or VMFORGE_MODEL)")
+	evalCommand.Flags().String("model", "", "LLM model for both evaluation arms (or VMFORGE_MODEL)")
 	_ = evalCommand.MarkFlagRequired("suite")
 	manifestCommand := &cobra.Command{
 		Use:   "manifest <image>",
@@ -224,7 +246,19 @@ func printBuildSummary(output io.Writer, result pipeline.Result) {
 	fmt.Fprintf(output, "image: %s\n", result.ImagePath)
 	fmt.Fprintf(output, "manifest: %s\n", result.ManifestPath)
 	fmt.Fprintf(output, "verified: %t\n", result.Verified)
+	if result.Attempts > 0 {
+		usage := llm.TokenUsage{TokensIn: result.TokensIn, TokensOut: result.TokensOut, CacheTokens: result.CacheTokens}
+		fmt.Fprint(output, formatUsageLine(usage, result.Manifest.CostUSD))
+	}
 	printCheckSummary(output, result.Checks)
+}
+
+func formatUsageLine(usage llm.TokenUsage, cost *float64) string {
+	line := fmt.Sprintf("tokens: %d in, %d out, %d cache", usage.TokensIn, usage.TokensOut, usage.CacheTokens)
+	if cost != nil {
+		line += fmt.Sprintf("; cost: $%.6f", *cost)
+	}
+	return line + "\n"
 }
 
 func printDryValidationFeedback(output io.Writer, feedback []llm.FeedbackItem) {

@@ -46,8 +46,9 @@ type ScriptGenerator interface {
 
 // TokenUsage contains the billable token totals reported by a generator.
 type TokenUsage struct {
-	TokensIn  int64 `json:"tokens_in"`
-	TokensOut int64 `json:"tokens_out"`
+	TokensIn    int64 `json:"tokens_in"`
+	TokensOut   int64 `json:"tokens_out"`
+	CacheTokens int64 `json:"cache_tokens"`
 }
 
 // UsageReporter is implemented by generators that expose cumulative API usage.

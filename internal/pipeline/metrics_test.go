@@ -2,9 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/judainho/vmforge/internal/llm"
+	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/spec"
 )
 
@@ -51,6 +53,7 @@ func (g *usageGenerator) Generate(ctx context.Context, prompt string, feedback [
 	generated, err := g.FakeGenerator.Generate(ctx, prompt, feedback)
 	g.usage.TokensIn += 11
 	g.usage.TokensOut += 22
+	g.usage.CacheTokens += 3
 	return generated, err
 }
 
@@ -58,13 +61,31 @@ func (g *usageGenerator) Usage() llm.TokenUsage { return g.usage }
 
 func TestRunPromptRecordsTokenUsageDelta(t *testing.T) {
 	generator := &usageGenerator{FakeGenerator: llm.NewFakeGenerator(llm.FakeResponse{Spec: promptTestSpec("web")})}
-	builder := &fakeBuildStep{results: []Result{passingResult()}}
+	generator.ModelID = llm.DefaultModel
+	buildResult := passingResult()
+	buildResult.ManifestPath = filepath.Join(t.TempDir(), "web.qcow2.manifest.json")
+	builder := &fakeBuildStep{results: []Result{buildResult}}
 
 	result, err := RunPrompt(context.Background(), "prompt", generator, Options{Build: builder.build})
 	if err != nil {
 		t.Fatalf("RunPrompt() error = %v", err)
 	}
-	if result.TokensIn != 11 || result.TokensOut != 22 {
-		t.Errorf("RunPrompt() token usage = %d/%d, want 11/22", result.TokensIn, result.TokensOut)
+	if result.TokensIn != 11 || result.TokensOut != 22 || result.CacheTokens != 3 {
+		t.Errorf("RunPrompt() token usage = %d/%d/%d, want 11/22/3", result.TokensIn, result.TokensOut, result.CacheTokens)
+	}
+	wantUsage := llm.TokenUsage{TokensIn: 11, TokensOut: 22, CacheTokens: 3}
+	if result.Manifest.Usage != wantUsage {
+		t.Errorf("manifest usage = %#v, want %#v", result.Manifest.Usage, wantUsage)
+	}
+	wantCost, ok := llm.CostUSD(wantUsage, llm.DefaultModel)
+	if !ok || result.Manifest.CostUSD == nil || *result.Manifest.CostUSD != wantCost {
+		t.Errorf("manifest cost = %v, want %f", result.Manifest.CostUSD, wantCost)
+	}
+	stored, err := manifest.Load(buildResult.ManifestPath)
+	if err != nil {
+		t.Fatalf("load stored manifest: %v", err)
+	}
+	if stored.Usage != wantUsage || stored.CostUSD == nil || *stored.CostUSD != wantCost {
+		t.Errorf("stored usage/cost = %#v/%v, want %#v/%f", stored.Usage, stored.CostUSD, wantUsage, wantCost)
 	}
 }

@@ -30,6 +30,7 @@ type Result struct {
 	PolicyViolationsBlocked int
 	TokensIn                int64
 	TokensOut               int64
+	CacheTokens             int64
 	Manifest                manifest.Manifest
 }
 

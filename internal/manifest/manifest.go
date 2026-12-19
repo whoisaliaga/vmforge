@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/spec"
 	"github.com/judainho/vmforge/internal/verify"
 )
@@ -45,6 +46,8 @@ type Manifest struct {
 	Prompt              string            `json:"prompt"`
 	Spec                spec.VMSpec       `json:"spec"`
 	Model               string            `json:"model"`
+	Usage               llm.TokenUsage    `json:"usage"`
+	CostUSD             *float64          `json:"cost_usd,omitempty"`
 	BaseImage           BaseImage         `json:"base_image"`
 	ImagePath           string            `json:"image_path"`
 	ImageSHA256         string            `json:"image_sha256"`

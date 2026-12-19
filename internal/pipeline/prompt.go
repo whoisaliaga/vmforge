@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -41,6 +42,10 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 	}
 	attempts := 0
 	policyViolationsBlocked := 0
+	model := ""
+	if identified, ok := generator.(llm.ModelIdentifier); ok {
+		model = identified.Model()
+	}
 	var usageBefore llm.TokenUsage
 	usageReporter, reportsUsage := generator.(llm.UsageReporter)
 	if reportsUsage {
@@ -53,6 +58,25 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 			usageAfter := usageReporter.Usage()
 			result.TokensIn = usageAfter.TokensIn - usageBefore.TokensIn
 			result.TokensOut = usageAfter.TokensOut - usageBefore.TokensOut
+			result.CacheTokens = usageAfter.CacheTokens - usageBefore.CacheTokens
+			result.Manifest.Usage = llm.TokenUsage{
+				TokensIn: result.TokensIn, TokensOut: result.TokensOut, CacheTokens: result.CacheTokens,
+			}
+			if cost, ok := llm.CostUSD(result.Manifest.Usage, model); ok {
+				result.Manifest.CostUSD = &cost
+			} else {
+				result.Manifest.CostUSD = nil
+			}
+		}
+		if result.ManifestPath != "" {
+			if err := manifest.Save(result.ManifestPath, result.Manifest); err != nil {
+				saveErr := fmt.Errorf("record prompt manifest: %w", err)
+				if returnErr != nil {
+					returnErr = errors.Join(returnErr, saveErr)
+				} else {
+					returnErr = saveErr
+				}
+			}
 		}
 	}()
 
@@ -60,11 +84,6 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 	if build == nil {
 		build = RunBuild
 	}
-	model := ""
-	if identified, ok := generator.(llm.ModelIdentifier); ok {
-		model = identified.Model()
-	}
-
 	var feedback []llm.FeedbackItem
 	var lastBuiltSpec spec.VMSpec
 	var lastResult Result
@@ -91,9 +110,7 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 		// A passing build returns immediately, so an existing build here is a
 		// failed one. Repeating its spec cannot change the verification result.
 		if hasBuild && reflect.DeepEqual(generated, lastBuiltSpec) {
-			if err := annotatePromptManifest(&lastResult, prompt, model, attempt-1); err != nil {
-				return lastResult, err
-			}
+			annotatePromptManifest(&lastResult, prompt, model, attempt-1)
 			return lastResult, nil
 		}
 
@@ -104,9 +121,7 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 		hasBuild = true
 		lastBuiltSpec = generated
 		lastResult = result
-		if err := annotatePromptManifest(&lastResult, prompt, model, attempt-1); err != nil {
-			return lastResult, err
-		}
+		annotatePromptManifest(&lastResult, prompt, model, attempt-1)
 		if lastResult.Verified {
 			return lastResult, nil
 		}
@@ -123,16 +138,9 @@ func RunPrompt(ctx context.Context, prompt string, generator llm.SpecGenerator, 
 	return lastResult, nil
 }
 
-func annotatePromptManifest(result *Result, prompt, model string, retries int) error {
+func annotatePromptManifest(result *Result, prompt, model string, retries int) {
 	result.Manifest.Prompt = prompt
 	result.Manifest.Model = model
 	result.Manifest.Retries = retries
 	result.Manifest.Verified = result.Verified
-	if result.ManifestPath == "" {
-		return nil
-	}
-	if err := manifest.Save(result.ManifestPath, result.Manifest); err != nil {
-		return fmt.Errorf("record prompt manifest: %w", err)
-	}
-	return nil
 }

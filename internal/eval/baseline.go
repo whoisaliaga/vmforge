@@ -58,6 +58,15 @@ func (a *BaselineArm) Run(ctx context.Context, prompt Prompt) (result PromptResu
 		usageAfter := usageReporter.Usage()
 		result.TokensIn = usageAfter.TokensIn - usageBefore.TokensIn
 		result.TokensOut = usageAfter.TokensOut - usageBefore.TokensOut
+		result.CacheTokens = usageAfter.CacheTokens - usageBefore.CacheTokens
+		model := ""
+		if identified, ok := a.generator.(llm.ModelIdentifier); ok {
+			model = identified.Model()
+		}
+		usage := llm.TokenUsage{TokensIn: result.TokensIn, TokensOut: result.TokensOut, CacheTokens: result.CacheTokens}
+		if cost, ok := llm.CostUSD(usage, model); ok {
+			result.CostUSD = &cost
+		}
 	}
 	if err != nil {
 		return result, fmt.Errorf("generate baseline script: %w", err)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/spec"
 	"github.com/judainho/vmforge/internal/verify"
@@ -18,6 +19,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	imagePath := filepath.Join(dir, "web.qcow2")
 	path := manifest.PathForImage(imagePath)
+	costUSD := 0.001234
 	want := manifest.Manifest{
 		Version: 1,
 		Prompt:  "Ubuntu web server",
@@ -26,7 +28,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			Base:  spec.SupportedBase,
 			Users: []spec.User{{Name: "deploy"}},
 		},
-		Model: "offline",
+		Model:   "offline",
+		Usage:   llm.TokenUsage{TokensIn: 100, TokensOut: 50, CacheTokens: 20},
+		CostUSD: &costUSD,
 		BaseImage: manifest.BaseImage{
 			Name:   spec.SupportedBase,
 			URL:    "https://example.test/base.qcow2",
@@ -68,6 +72,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	for _, key := range []string{
 		`"base_image"`, `"image_path"`, `"image_sha256"`, `"build_key_fingerprint"`,
 		`"instance_id"`, `"created_at"`, `"total"`, `"build"`, `"boot"`, `"verify"`,
+		`"usage"`, `"tokens_in"`, `"tokens_out"`, `"cache_tokens"`, `"cost_usd"`,
 	} {
 		if !bytes.Contains(encoded, []byte(key)) {
 			t.Errorf("saved JSON does not contain snake_case key %s", key)

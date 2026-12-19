@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -15,6 +16,21 @@ import (
 	"github.com/judainho/vmforge/internal/spec"
 	"github.com/judainho/vmforge/internal/verify"
 )
+
+type meteredGenerator struct {
+	*llm.FakeGenerator
+	usage llm.TokenUsage
+}
+
+func (g *meteredGenerator) Generate(ctx context.Context, prompt string, feedback []llm.FeedbackItem) (spec.VMSpec, error) {
+	generated, err := g.FakeGenerator.Generate(ctx, prompt, feedback)
+	g.usage.TokensIn += 100
+	g.usage.TokensOut += 50
+	g.usage.CacheTokens += 20
+	return generated, err
+}
+
+func (g *meteredGenerator) Usage() llm.TokenUsage { return g.usage }
 
 const cliValidSpec = `name: web-deploy
 base: ubuntu-24.04
@@ -153,7 +169,8 @@ func TestSpecCommandGeneratesValidSpec(t *testing.T) {
 		Firewall: spec.Firewall{Default: "deny", Allow: []spec.FirewallRule{{Port: 22, Proto: "tcp"}}},
 		Network:  spec.Network{Interfaces: []spec.Interface{{Name: "eth0", Mode: "dhcp"}}},
 	}
-	generator := llm.NewFakeGenerator(llm.FakeResponse{Spec: want})
+	generator := &meteredGenerator{FakeGenerator: llm.NewFakeGenerator(llm.FakeResponse{Spec: want})}
+	generator.ModelID = llm.DefaultModel
 	root := newRootCommandWithGenerator(func(model string) (llm.SpecGenerator, error) {
 		if model != "test-model" {
 			t.Errorf("model = %q, want test-model", model)
@@ -173,6 +190,10 @@ func TestSpecCommandGeneratesValidSpec(t *testing.T) {
 	}
 	if got.Name != want.Name || got.Base != want.Base || len(generator.Calls) != 1 || generator.Calls[0].Prompt != "Ubuntu with Nginx" {
 		t.Errorf("spec output/calls = %#v/%#v", got, generator.Calls)
+	}
+	wantStderr := "tokens: 100 in, 50 out, 20 cache; cost: $0.000034\n"
+	if stderr.String() != wantStderr {
+		t.Errorf("spec stderr = %q, want %q", stderr.String(), wantStderr)
 	}
 }
 
@@ -229,6 +250,20 @@ func TestPrintBuildSummaryPreservesBuildFromOutput(t *testing.T) {
 		"checks: 1 passed, 1 failed\n"
 	if output.String() != want {
 		t.Errorf("printBuildSummary() = %q, want %q", output.String(), want)
+	}
+}
+
+func TestPrintBuildSummaryIncludesPromptUsageAndCost(t *testing.T) {
+	cost := 0.03364
+	result := pipeline.Result{
+		ImagePath: "web.qcow2", ManifestPath: "web.qcow2.manifest.json", Verified: true, Attempts: 1,
+		TokensIn: 100000, TokensOut: 50000, CacheTokens: 20000,
+		Manifest: manifest.Manifest{CostUSD: &cost},
+	}
+	var output bytes.Buffer
+	printBuildSummary(&output, result)
+	if !strings.Contains(output.String(), "tokens: 100000 in, 50000 out, 20000 cache; cost: $0.033640\n") {
+		t.Errorf("printBuildSummary() lacks prompt tokens/USD:\n%s", output.String())
 	}
 }
 

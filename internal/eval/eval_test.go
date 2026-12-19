@@ -134,9 +134,9 @@ func TestLoadSuiteRejectsInvalidFiles(t *testing.T) {
 
 func TestAggregate(t *testing.T) {
 	results := []PromptResult{
-		{ID: "01", Verified: true, FirstAttemptSuccess: true, Attempts: 1, Retries: 0, Duration: 2 * time.Second, TokensIn: 10, TokensOut: 20, PolicyViolationsBlocked: 1},
-		{ID: "02", Verified: true, FirstAttemptSuccess: false, Attempts: 2, Retries: 1, Duration: 3 * time.Second, TokensIn: 30, TokensOut: 40},
-		{ID: "03", Verified: false, FirstAttemptSuccess: false, Attempts: 3, Retries: 2, Duration: 5 * time.Second, TokensIn: 50, TokensOut: 60, PolicyViolationsBlocked: 2, Error: "not verified"},
+		{ID: "01", Verified: true, FirstAttemptSuccess: true, Attempts: 1, Retries: 0, Duration: 2 * time.Second, TokensIn: 10, TokensOut: 20, CacheTokens: 1, CostUSD: floatPointer(0.001), PolicyViolationsBlocked: 1},
+		{ID: "02", Verified: true, FirstAttemptSuccess: false, Attempts: 2, Retries: 1, Duration: 3 * time.Second, TokensIn: 30, TokensOut: 40, CacheTokens: 2, CostUSD: floatPointer(0.002)},
+		{ID: "03", Verified: false, FirstAttemptSuccess: false, Attempts: 3, Retries: 2, Duration: 5 * time.Second, TokensIn: 50, TokensOut: 60, CacheTokens: 3, CostUSD: floatPointer(0.003), PolicyViolationsBlocked: 2, Error: "not verified"},
 	}
 	got := Aggregate("vmforge", results)
 	if got.Arm != "vmforge" || !reflect.DeepEqual(got.Results, results) {
@@ -148,8 +148,11 @@ func TestAggregate(t *testing.T) {
 	if got.MeanRetries != 1 || got.TotalDuration != 10*time.Second {
 		t.Errorf("mean retries/total duration = %f/%v, want 1/10s", got.MeanRetries, got.TotalDuration)
 	}
-	if got.TokensIn != 90 || got.TokensOut != 120 || got.PolicyViolationsBlocked != 3 {
-		t.Errorf("token/policy totals = %d/%d/%d, want 90/120/3", got.TokensIn, got.TokensOut, got.PolicyViolationsBlocked)
+	if got.TokensIn != 90 || got.TokensOut != 120 || got.CacheTokens != 6 || got.PolicyViolationsBlocked != 3 {
+		t.Errorf("token/policy totals = %d/%d/%d/%d, want 90/120/6/3", got.TokensIn, got.TokensOut, got.CacheTokens, got.PolicyViolationsBlocked)
+	}
+	if got.CostUSD == nil || math.Abs(*got.CostUSD-0.006) > 1e-12 {
+		t.Errorf("cost total = %v, want 0.006", got.CostUSD)
 	}
 	if empty := Aggregate("empty", nil); empty.FirstAttemptSuccessRate != 0 || empty.SuccessRate != 0 || empty.MeanRetries != 0 {
 		t.Errorf("Aggregate(empty) rates are not zero: %#v", empty)
@@ -210,11 +213,11 @@ func TestRunSuiteRejectsDuplicateArmNames(t *testing.T) {
 
 func TestRenderTableAndJSON(t *testing.T) {
 	report := Report{Arms: []ArmReport{
-		Aggregate("vmforge", []PromptResult{{Verified: true, FirstAttemptSuccess: true, Attempts: 1, Duration: 90 * time.Second, TokensIn: 100, TokensOut: 200}}),
-		Aggregate("baseline", []PromptResult{{Verified: false, Attempts: 1, Retries: 0, Duration: 30 * time.Second, TokensIn: 50, TokensOut: 75}}),
+		Aggregate("vmforge", []PromptResult{{Verified: true, FirstAttemptSuccess: true, Attempts: 1, Duration: 90 * time.Second, TokensIn: 100, TokensOut: 200, CacheTokens: 20, CostUSD: floatPointer(0.105604)}}),
+		Aggregate("baseline", []PromptResult{{Verified: false, Attempts: 1, Retries: 0, Duration: 30 * time.Second, TokensIn: 50, TokensOut: 75, CacheTokens: 5, CostUSD: floatPointer(0.041401)}}),
 	}}
 	table := RenderTable(report)
-	for _, fragment := range []string{"| Arm |", "First-attempt success", "Mean retries", "Policy violations blocked", "| vmforge | 100.0% | 100.0%", "| baseline | 0.0% | 0.0%", "1m30s"} {
+	for _, fragment := range []string{"| Arm |", "First-attempt success", "Mean retries", "Policy violations blocked", "Cache tokens", "Cost (USD)", "| vmforge | 100.0% | 100.0%", "| baseline | 0.0% | 0.0%", "| total |", "$0.105604", "$0.041401", "$0.147005", "1m30s"} {
 		if !strings.Contains(table, fragment) {
 			t.Errorf("RenderTable() does not contain %q:\n%s", fragment, table)
 		}
@@ -227,10 +230,12 @@ func TestRenderTableAndJSON(t *testing.T) {
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatalf("RenderJSON() returned invalid JSON: %v\n%s", err, encoded)
 	}
-	if len(decoded.Arms) != 2 || decoded.Arms[0].TokensOut != 200 || len(decoded.Arms[0].Results) != 1 {
+	if len(decoded.Arms) != 2 || decoded.Arms[0].TokensOut != 200 || decoded.Arms[0].CacheTokens != 20 || decoded.Arms[0].CostUSD == nil || *decoded.Arms[0].CostUSD != 0.105604 || len(decoded.Arms[0].Results) != 1 {
 		t.Errorf("JSON report = %#v", decoded)
 	}
 }
+
+func floatPointer(value float64) *float64 { return &value }
 
 func TestVMForgeArmMapsPipelineMetrics(t *testing.T) {
 	generator := llm.NewFakeGenerator(llm.FakeResponse{Spec: validEvalSpec("web")})
