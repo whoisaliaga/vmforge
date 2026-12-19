@@ -31,6 +31,13 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0022](0022-default-deny-probe-banner.md) | Probe de default-deny por banner, no por connect | aceptada |
 | [0023](0023-proveedor-llmapi-openai-compatible.md) | Proveedor LLM `llmapi` OpenAI-compatible, modelo `deepseek-v4.1-flash-1214-economy` | aceptada |
 | [0024](0024-precios-costos-visibles.md) | Precios y costo visibles (tokens y USD) | aceptada |
+| [0025](0025-catalogo-de-roles-como-datos.md) | Catálogo de roles como datos; el LLM elige y parametriza | **propuesta** |
+| [0026](0026-acciones-tipadas.md) | Acciones tipadas: conjunto cerrado compilado a plantillas fijas | **propuesta** |
+| [0027](0027-fuentes-externas-pinneadas.md) | Fuentes externas pinneadas y despliegue de repositorios | **propuesta** |
+| [0028](0028-redes-multi-vm-sin-root.md) | Redes multi-VM sin privilegios con backends nativos de QEMU | **propuesta** (spike) |
+| [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | **propuesta** |
+| [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | **propuesta** |
+| [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | **propuesta** |
 
 ## Cómo leer un ADR
 

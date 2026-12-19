@@ -1,0 +1,52 @@
+# vmforge — v2: catálogo de roles, topologías multi-VM y fuentes pinneadas
+
+Objetivo: ampliar vmforge de «una VM por spec» a un universo de despliegues (servicios, clústeres con roles, redes/SDN, repos pinneados) sin romper la frontera «el LLM no ejecuta nada».
+Branch: `feat/vmforge-v2-topologias` (a crear al primer cambio de código; hoy diseño en `feat/vmforge-v1`) · Delivery: `ask-on-risk` · Test runner: `go test ./...`
+Diseño: `docs/v2-universo-y-roles.md` · ADRs 0025–0031 (**propuestas**, 0025 y 0027 esperan decisión del usuario).
+
+## Specs
+
+S1 — Universo amplio (L1, verbatim): «no quiero que te limites a Onos y OpenStack, me entiendes? Debemos considerar un universo un poco más amplio.»
+
+S2 — Casos que el usuario nombró (v1 L5.3, verbatim): «supongamos que un usuario solicita quiero una imagen de VM de headnode de Onos y de workers tambien para Onos ,hablando de SDN, o de Openstack. Tambien si el usuario indica que quiere desplegar cierto repositorio?. Debemos considerarlo.»
+
+S3 — Verificación para las nuevas especificaciones (v1 L5.4, verbatim): «Entiendo que tenemos un mejor verificación que el modelo digital, pero para las nuevas especificaciones, cómo cambia?»
+
+S4 — Orden aceptado por el usuario (L1, verbatim): «Si acepto ese orden» — el orden es: (1) catálogo + roles + topologías multi-VM como diseño y ADR; (2) medición de eficiencia con la API real; (3) TUI estilo opencode; (4) SQLite y catálogo de paquetes al final.
+
+S5 — Se heredan de v1: S3.1 «El LLM no ejecuta nada. Solo rellena una especificación tipada y validada.»; S5 «Sin comandos arbitrarios ni scripts libres en la spec.»; ADR-0005 (línea base con el mismo arnés); ADR-0012 (verificación sin privilegios, por comportamiento).
+
+A1 — [Assumption] El catálogo de roles es un conjunto de recetas YAML versionadas y revisadas; el LLM no las autora en tiempo de ejecución (ADR-0025, pendiente de confirmación).
+A2 — [Assumption] Acciones de instalación = conjunto cerrado y tipado compilado a plantillas fijas (ADR-0026).
+A3 — [Assumption] Todo contenido externo se pinnea (commit SHA completo / sha256 / huella de clave) y pasa allowlist de hosts (ADR-0027).
+A4 — [Assumption] Redes multi-VM sin root con backends de QEMU; el mecanismo exacto (mcast vs conmutador Go) lo decide un spike (ADR-0028).
+A5 — [Assumption] La política valida la suma de recursos contra el host antes de bootear (ADR-0029).
+A6 — [Assumption] La verificación suma checks aportados por rol y checks entre nodos, mismo arnés para ambos brazos (ADR-0030).
+A7 — [Assumption] El LLM recibe un resumen estable del catálogo y puede responder `report_unsupported` (ADR-0031).
+A8 — [Assumption] Plataformas pesadas (OpenStack completo) quedan fuera del alcance práctico de este host (14 GB RAM, ≈9 libres); se declara y se rechaza antes de construir, no se promete.
+
+## Tasks
+
+- V1 — Spike de red multi-VM sin root: 2–3 VMs en un segmento L2 (mcast vs conmutador Go por stream/dgram), ping entre ellas, MAC fija por NIC. Resultado: elegir mecanismo y cerrar ADR-0028. Linked: S1, A4. Route: inline. Status: pending.
+- V2 — Spike de instalación por acciones tipadas en 1 VM (`fetch_archive` con sha256 + `write_template` + `systemd_enable`) y medir tiempos. Linked: S2, A2. Route: inline. Status: pending.
+- V3 — Confirmar con el usuario ADR-0025 y ADR-0027 (modo B) y pasar ADRs 0025–0031 a «aceptada». Linked: S1, S2, A1, A3. Route: parent. Status: pending (espera decisión del usuario).
+- V4 — `docs/verification.md` v2: checks por rol y cross-node, manifest por topología. Linked: S3, A6. Route: inline. Status: pending.
+- V5 — `internal/catalog` (cargador/validador de roles, tiers, params tipados) y `internal/topology` (tipos, expansión `count`, validación, presupuesto de recursos). Linked: S1, A1, A5. Route: worker. Status: pending.
+- V6 — Acciones tipadas + renderer v2 (compila acciones a plantillas fijas, runcmd en forma de lista) con tests de no-fuga de texto libre. Linked: S5, A2, A3. Route: worker. Status: pending.
+- V7 — Runner multi-VM + `Network` (backend elegido en V1), orden de arranque desde provides/requires. Linked: A4. Route: worker. Status: pending.
+- V8 — Verify v2 (checks por rol, `reach` cross-node) y pipeline/manifest por topología; `vmforge verify` offline para topologías. Linked: S3, A6. Route: worker. Status: pending.
+- V9 — LLM: `submit_topology` + `report_unsupported`, prefijo estable del catálogo, métricas de costo (ADR-0024). Linked: A7. Route: worker. Status: pending.
+- V10 — Primeros roles T1 con smoke por rol (propuesta inicial, a confirmar): web/proxy, base de datos con réplica, k3s server+agents, controlador SDN + switches OVS, router FRR, despliegue de repo pinneado. Linked: S1, S2. Route: worker por rol. Status: pending.
+- V11 — Suite de evaluación v2 (topologías de referencia) y medición con la API real. Linked: S3, ADR-0019. Route: worker. Status: pending.
+
+## Log
+
+L1 (2026-12-19) — Mensaje del usuario (verbatim): «Si acepto ese orden, pero no quiero que te limites a Onos y OpenStack, me entiendes? Debemos considerar un universo un poco más amplio. Además indicame cómo debo escribir el arhivo .env para yo crearlo yo mismo. Retoma donde nos quedamos.»
+
+L2 (2026-12-19) — Contexto previo del usuario relevante (ver `odd/tasks/vmforge-v1.md`, L5 items 3–9): ONOS headnode/workers, OpenStack, despliegue de repositorio, UI estilo opencode, base de datos, ampliar paquetería, eficiencia.
+
+D1 (2026-12-19) — Medición del host para el diseño: QEMU 11.0.3 con netdev `socket, stream, dgram, hubport, passt, user, tap, bridge`; sin libvirt/OVS/brctl; `/dev/net/tun` presente pero tap/bridge exigen CAP_NET_ADMIN; nested virt: sí; 16 CPUs; 14 GB RAM (≈9 libres). → ADR-0028 (redes sin root) y ADR-0029 (presupuesto).
+
+D2 (2026-12-19) — Hallazgo de seguridad: el código no lee `.env` (solo variables de entorno) y `.gitignore` no lo ignoraba. Se agregan reglas `.env` y `.env.*` a `.gitignore`. La política de seguridad del entorno bloqueó crear la plantilla de variables en un archivo sensible; la plantilla se entrega por chat y queda pendiente decidir (a) un cargador de entorno propio o (b) `source` manual.
+
+D3 (2026-12-19) — Diseño v2 escrito como propuesta: `docs/v2-universo-y-roles.md` y ADR-0025…0031. Pendiente: decisiones de producto (recetas fijas vs LLM libre; modo B de repos).
