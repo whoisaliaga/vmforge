@@ -1,0 +1,4 @@
+/vmforge
+*.qcow2
+*.img
+.cache/

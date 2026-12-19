@@ -1,0 +1,119 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/judainho/vmforge/internal/policy"
+	"github.com/judainho/vmforge/internal/spec"
+	"github.com/spf13/cobra"
+)
+
+var errValidation = errors.New("spec validation failed")
+
+func newRootCommand() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "vmforge",
+		Short:         "Build and verify declarative VM images",
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+
+	validate := &cobra.Command{
+		Use:   "validate <spec.yaml>",
+		Short: "Validate a VM spec against its schema and security policies",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			data, err := os.ReadFile(args[0])
+			if err != nil {
+				return fmt.Errorf("read spec: %w", err)
+			}
+
+			parsed, parseErrors := spec.Parse(data)
+			if len(parseErrors) > 0 {
+				printValidationErrors(cmd.ErrOrStderr(), parseErrors)
+				return errValidation
+			}
+			if validationErrors := spec.Validate(parsed); len(validationErrors) > 0 {
+				printValidationErrors(cmd.ErrOrStderr(), validationErrors)
+				return errValidation
+			}
+			if violations := policy.Default().Check(parsed); len(violations) > 0 {
+				for _, violation := range violations {
+					fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s (rule: %s)\n", violation.Field, violation.Message, violation.Rule)
+				}
+				return errValidation
+			}
+
+			fmt.Fprintln(cmd.OutOrStdout(), "OK")
+			return nil
+		},
+	}
+
+	build := &cobra.Command{
+		Use:   "build [description]",
+		Short: "Generate, build, and verify a VM image",
+		Args:  cobra.MaximumNArgs(1),
+		RunE:  notImplemented,
+	}
+	build.Flags().String("from", "", "build from an existing spec file")
+
+	generateSpec := &cobra.Command{
+		Use:   "spec <description>",
+		Short: "Generate and print a VM spec",
+		Args:  cobra.ExactArgs(1),
+		RunE:  notImplemented,
+	}
+	verify := &cobra.Command{
+		Use:   "verify <image>",
+		Short: "Re-run verification against a VM image",
+		Args:  cobra.ExactArgs(1),
+		RunE:  notImplemented,
+	}
+	eval := &cobra.Command{
+		Use:   "eval",
+		Short: "Run the evaluation suite",
+		Args:  cobra.NoArgs,
+		RunE:  notImplemented,
+	}
+	eval.Flags().String("suite", "", "directory containing evaluation prompts")
+	manifest := &cobra.Command{
+		Use:   "manifest <image>",
+		Short: "Print the audit report for a VM image",
+		Args:  cobra.ExactArgs(1),
+		RunE:  notImplemented,
+	}
+
+	root.AddCommand(validate, build, generateSpec, verify, eval, manifest)
+	return root
+}
+
+func notImplemented(cmd *cobra.Command, _ []string) error {
+	return fmt.Errorf("%s: not implemented", cmd.Name())
+}
+
+func printValidationErrors(output io.Writer, validationErrors []spec.ValidationError) {
+	for _, validationError := range validationErrors {
+		fmt.Fprintf(output, "%s: %s\n", validationError.Field, validationError.Message)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	root := newRootCommand()
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		if !errors.Is(err, errValidation) {
+			fmt.Fprintln(stderr, err)
+		}
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
