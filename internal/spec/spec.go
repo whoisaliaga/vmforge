@@ -17,6 +17,7 @@ import (
 const SupportedBase = "ubuntu-24.04"
 
 var (
+	dnsLabelPattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	packageNamePattern = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
 	userNamePattern    = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$`)
 )
@@ -118,6 +119,8 @@ func Validate(input VMSpec) []ValidationError {
 
 	if input.Name == "" {
 		add("name", "name is required")
+	} else if !dnsLabelPattern.MatchString(input.Name) {
+		add("name", "must match ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 	}
 	if input.Base != SupportedBase {
 		add("base", "base must be "+SupportedBase)
@@ -150,7 +153,7 @@ func Validate(input VMSpec) []ValidationError {
 		sshKeys := make(map[string]struct{}, len(user.SSHKeys))
 		for j, key := range user.SSHKeys {
 			field := fmt.Sprintf("%s.ssh_keys[%d]", prefix, j)
-			if !validSSHPublicKey(key) {
+			if !ValidSSHPublicKey(key) {
 				add(field, "must be a valid SSH public key")
 			}
 			if _, exists := sshKeys[key]; exists {
@@ -222,7 +225,8 @@ func validateUniqueNames(values []string, prefix string, pattern *regexp.Regexp,
 	}
 }
 
-func validSSHPublicKey(key string) bool {
+// ValidSSHPublicKey reports whether key contains a supported SSH public key.
+func ValidSSHPublicKey(key string) bool {
 	fields := strings.Fields(key)
 	if len(fields) < 2 {
 		return false

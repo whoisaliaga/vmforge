@@ -1,0 +1,148 @@
+// Package render converts a validated VM specification into NoCloud seed files.
+package render
+
+import (
+	"fmt"
+
+	"github.com/judainho/vmforge/internal/spec"
+	"gopkg.in/yaml.v3"
+)
+
+// Options contains build-time values that are not part of the VM specification.
+type Options struct {
+	BuildPublicKey string
+	InstanceID     string
+}
+
+// Seed contains the cloud-init NoCloud seed file contents.
+type Seed struct {
+	UserData      []byte
+	MetaData      []byte
+	NetworkConfig []byte
+}
+
+type userData struct {
+	Hostname        string   `yaml:"hostname"`
+	DisableRoot     bool     `yaml:"disable_root"`
+	SSHPasswordAuth bool     `yaml:"ssh_pwauth"`
+	Packages        []string `yaml:"packages,omitempty"`
+	Users           []user   `yaml:"users"`
+	RunCmd          []string `yaml:"runcmd"`
+}
+
+type user struct {
+	Name              string   `yaml:"name"`
+	SSHAuthorizedKeys []string `yaml:"ssh_authorized_keys"`
+	Sudo              any      `yaml:"sudo"`
+}
+
+type metaData struct {
+	InstanceID    string `yaml:"instance-id"`
+	LocalHostname string `yaml:"local-hostname"`
+}
+
+type networkConfig struct {
+	Version   int                 `yaml:"version"`
+	Ethernets map[string]ethernet `yaml:"ethernets"`
+}
+
+type ethernet struct {
+	DHCP4     bool     `yaml:"dhcp4,omitempty"`
+	Addresses []string `yaml:"addresses,omitempty"`
+}
+
+// Render validates input and opts, then renders cloud-init seed file contents.
+func Render(input spec.VMSpec, opts Options) (Seed, error) {
+	if validationErrors := spec.Validate(input); len(validationErrors) != 0 {
+		return Seed{}, fmt.Errorf("invalid VM spec: %v", validationErrors)
+	}
+	if opts.BuildPublicKey == "" {
+		return Seed{}, fmt.Errorf("build public key is required")
+	}
+	if !spec.ValidSSHPublicKey(opts.BuildPublicKey) {
+		return Seed{}, fmt.Errorf("invalid build public key")
+	}
+	if opts.InstanceID == "" {
+		return Seed{}, fmt.Errorf("instance ID is required")
+	}
+
+	users := make([]user, 0, len(input.Users))
+	for _, declaredUser := range input.Users {
+		keys := make([]string, 0, len(declaredUser.SSHKeys)+1)
+		seen := make(map[string]struct{}, len(declaredUser.SSHKeys)+1)
+		for _, key := range declaredUser.SSHKeys {
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
+		}
+		if _, exists := seen[opts.BuildPublicKey]; !exists {
+			keys = append(keys, opts.BuildPublicKey)
+		}
+
+		var sudo any = false
+		if declaredUser.Sudo {
+			sudo = "ALL=(ALL) NOPASSWD:ALL"
+		}
+		users = append(users, user{
+			Name:              declaredUser.Name,
+			SSHAuthorizedKeys: keys,
+			Sudo:              sudo,
+		})
+	}
+
+	runCmd := []string{"ufw default allow incoming"}
+	if input.Firewall.Default == "deny" {
+		runCmd[0] = "ufw default deny incoming"
+	}
+	runCmd = append(runCmd, "ufw default allow outgoing")
+	for _, rule := range input.Firewall.Allow {
+		runCmd = append(runCmd, fmt.Sprintf("ufw allow %d/%s", rule.Port, rule.Proto))
+	}
+	runCmd = append(runCmd, "ufw --force enable")
+
+	encodedUserData, err := yaml.Marshal(userData{
+		Hostname:        input.Name,
+		DisableRoot:     true,
+		SSHPasswordAuth: false,
+		Packages:        append([]string(nil), input.Packages...),
+		Users:           users,
+		RunCmd:          runCmd,
+	})
+	if err != nil {
+		return Seed{}, fmt.Errorf("render user-data: %w", err)
+	}
+
+	encodedMetaData, err := yaml.Marshal(metaData{
+		InstanceID:    opts.InstanceID,
+		LocalHostname: input.Name,
+	})
+	if err != nil {
+		return Seed{}, fmt.Errorf("render meta-data: %w", err)
+	}
+
+	seed := Seed{
+		UserData: append([]byte("#cloud-config\n"), encodedUserData...),
+		MetaData: encodedMetaData,
+	}
+	if len(input.Network.Interfaces) == 0 {
+		return seed, nil
+	}
+
+	ethernets := make(map[string]ethernet, len(input.Network.Interfaces))
+	for _, iface := range input.Network.Interfaces {
+		config := ethernet{}
+		if iface.Mode == "dhcp" {
+			config.DHCP4 = true
+		} else {
+			config.Addresses = []string{iface.Address}
+		}
+		ethernets[iface.Name] = config
+	}
+	seed.NetworkConfig, err = yaml.Marshal(networkConfig{Version: 2, Ethernets: ethernets})
+	if err != nil {
+		return Seed{}, fmt.Errorf("render network-config: %w", err)
+	}
+	return seed, nil
+}

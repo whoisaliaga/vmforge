@@ -133,6 +133,42 @@ func TestValidateRules(t *testing.T) {
 	}
 }
 
+func TestValidateNameDNSLabel(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{name: "single character", value: "a", valid: true},
+		{name: "S4 example", value: "web-deploy", valid: true},
+		{name: "digits", value: "0web-1", valid: true},
+		{name: "maximum length", value: strings.Repeat("a", 63), valid: true},
+		{name: "uppercase", value: "Web-deploy", valid: false},
+		{name: "underscore", value: "web_deploy", valid: false},
+		{name: "leading hyphen", value: "-web", valid: false},
+		{name: "trailing hyphen", value: "web-", valid: false},
+		{name: "too long", value: strings.Repeat("a", 64), valid: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := validVMSpec()
+			input.Name = tt.value
+			got := spec.Validate(input)
+			if tt.valid {
+				if len(got) != 0 {
+					t.Fatalf("Validate() rejected valid DNS label %q: %v", tt.value, got)
+				}
+				return
+			}
+			wantMessage := "must match ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+			if len(got) != 1 || got[0].Field != "name" || got[0].Message != wantMessage {
+				t.Fatalf("Validate() errors = %#v, want name DNS-label error", got)
+			}
+		})
+	}
+}
+
 func TestValidateResourceAndPortBoundaries(t *testing.T) {
 	input := validVMSpec()
 	input.Resources = spec.Resources{CPUs: 1, MemoryMB: 256, DiskGB: 2}
