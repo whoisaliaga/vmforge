@@ -20,7 +20,7 @@ func templateContextRole() catalog.Role {
 			"label": {Type: "string", Pattern: "^[a-z]+$", Default: "edge"},
 		},
 		Actions: []catalog.Action{
-			{Do: "write_template", Template: "node.tmpl", Dest: "/etc/node.conf"},
+			{Do: "write_template", Template: "node.tmpl", Dest: "/etc/node.conf", Mode: "0600"},
 		},
 		Secrets: []catalog.Secret{{Name: "shared_token", Bytes: 32}},
 	}

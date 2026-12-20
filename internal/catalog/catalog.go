@@ -39,6 +39,8 @@ var (
 	templateIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	cnPattern          = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	allowedActionModes = map[string]struct{}{"0644": {}, "0755": {}, "0600": {}, "0640": {}}
+	// allowedTemplateModes is the closed set of modes for write_template files.
+	allowedTemplateModes = map[string]struct{}{"0644": {}, "0600": {}, "0640": {}}
 )
 
 // ValidationError identifies one invalid field in a role.
@@ -1067,9 +1069,16 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			add(prefix+".template", "must match ^[A-Za-z0-9][A-Za-z0-9._-]*$")
 		}
 		validateDest(prefix+".dest", action.Dest, add)
+		// A template may be written world-readable (default), group-readable or
+		// owner-only; executable templates are not supported.
+		if action.Mode != "" {
+			if _, allowed := allowedTemplateModes[action.Mode]; !allowed {
+				add(prefix+".mode", "must be one of 0600, 0640, 0644")
+			}
+		}
 		rejectFields(prefix, []bool{
 			action.Source != "", action.StripComponents != 0, action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "systemd_enable":
 		validateUnit(prefix+".unit", action.Unit, add)

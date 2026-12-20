@@ -52,6 +52,7 @@ actions:
   - do: write_template
     template: scrape-token.tmpl
     dest: /etc/scrape/token
+    mode: "0600"
 checks:
   - kind: file_sha256
     path: /etc/scrape/targets

@@ -31,6 +31,7 @@ actions:
   - do: write_template
     template: token-a.tmpl
     dest: /etc/token-a
+    mode: "0600"
 secrets:
   - name: shared_token
     bytes: 32
@@ -45,6 +46,7 @@ actions:
   - do: write_template
     template: token-b.tmpl
     dest: /etc/token-b
+    mode: "0600"
 secrets:
   - name: shared_token
     bytes: 32
