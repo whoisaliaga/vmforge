@@ -58,7 +58,9 @@ func RunBuild(ctx context.Context, input spec.VMSpec, opts Options) (result Resu
 	if err != nil {
 		return Result{}, err
 	}
-	extraForwards, hostForwards, err := computeHostForwards(input)
+	allocator := newHostPortAllocator()
+	defer func() { _ = allocator.release() }()
+	sshPort, extraForwards, hostForwards, err := allocateForwardSet(input, allocator)
 	if err != nil {
 		return Result{}, err
 	}
@@ -74,9 +76,15 @@ func RunBuild(ctx context.Context, input spec.VMSpec, opts Options) (result Resu
 	if err != nil {
 		return Result{}, fmt.Errorf("build image: %w", err)
 	}
+	if err := ensureOverlayDiskSize(ctx, artifacts.OverlayPath, input.Resources.DiskGB); err != nil {
+		return Result{}, fmt.Errorf("resize build overlay: %w", err)
+	}
 
+	if err := allocator.release(); err != nil {
+		return Result{}, fmt.Errorf("release host port reservations: %w", err)
+	}
 	bootStart := time.Now()
-	vm, err := runner.Start(ctx, runnerOptions(input, artifacts.OverlayPath, artifacts.SeedISOPath, resolved.WorkDir, key.PrivateKeyPath, extraForwards))
+	vm, err := runner.Start(ctx, runnerOptions(input, artifacts.OverlayPath, artifacts.SeedISOPath, resolved.WorkDir, key.PrivateKeyPath, sshPort, extraForwards, resolved.WaitTimeout))
 	if err != nil {
 		return Result{}, fmt.Errorf("start build VM: %w", err)
 	}
@@ -219,7 +227,9 @@ func verifyImageAsBuilt(ctx context.Context, input spec.VMSpec, imagePath string
 	if err != nil {
 		return nil, err
 	}
-	extraForwards, hostForwards, err := computeHostForwards(input)
+	allocator := newHostPortAllocator()
+	defer func() { _ = allocator.release() }()
+	sshPort, extraForwards, hostForwards, err := allocateForwardSet(input, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +251,10 @@ func verifyImageAsBuilt(ctx context.Context, input spec.VMSpec, imagePath string
 		return nil, err
 	}
 
-	vm, err := runner.Start(ctx, runnerOptions(input, overlayPath, seedISOPath, workDir, key.PrivateKeyPath, extraForwards))
+	if err := allocator.release(); err != nil {
+		return nil, fmt.Errorf("release host port reservations: %w", err)
+	}
+	vm, err := runner.Start(ctx, runnerOptions(input, overlayPath, seedISOPath, workDir, key.PrivateKeyPath, sshPort, extraForwards, resolved.WaitTimeout))
 	if err != nil {
 		return nil, fmt.Errorf("start verification VM: %w", err)
 	}
@@ -274,7 +287,7 @@ func validateBuildInput(input spec.VMSpec) error {
 	return nil
 }
 
-func runnerOptions(input spec.VMSpec, overlayPath, seedISOPath, workDir, keyPath string, forwards []string) runner.Options {
+func runnerOptions(input spec.VMSpec, overlayPath, seedISOPath, workDir, keyPath string, sshPort int, forwards []string, waitTimeout time.Duration) runner.Options {
 	return runner.Options{
 		OverlayPath:          overlayPath,
 		SeedISOPath:          seedISOPath,
@@ -282,9 +295,10 @@ func runnerOptions(input spec.VMSpec, overlayPath, seedISOPath, workDir, keyPath
 		MemoryMB:             input.Resources.MemoryMB,
 		SSHUser:              input.Users[0].Name,
 		SSHKeyPath:           keyPath,
-		SSHPort:              0,
+		SSHPort:              sshPort,
 		ExtraHostForwards:    forwards,
 		SerialLogPath:        filepath.Join(workDir, "serial.log"),
+		WaitTimeout:          waitTimeout,
 		RequireActionsMarker: true,
 	}
 }

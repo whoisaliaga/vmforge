@@ -83,7 +83,11 @@ func TestEvaluateTopologyRoleChecksPassAndExactCommands(t *testing.T) {
 		"curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:9100/metrics": "200\n",
 		"sha256sum /opt/app/app": testRoleSHA + "  /opt/app/app\n",
 	})
-	node := NodeInput{Name: "node-1", Spec: spec.VMSpec{}, Role: role}
+	node := NodeInput{
+		Name: "node-1",
+		Spec: spec.VMSpec{Firewall: spec.Firewall{Allow: []spec.FirewallRule{{Port: 9100, Proto: "tcp"}}}},
+		Role: role,
+	}
 	checks, err := EvaluateTopology(context.Background(), []NodeInput{node}, map[string]Prober{"node-1": prober}, nil, nil)
 	if err != nil {
 		t.Fatalf("EvaluateTopology() error = %v", err)

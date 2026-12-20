@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -289,6 +290,29 @@ func TestWaitReadyTimeoutIncludesLastError(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Errorf("WaitReady() took %v with a 40ms timeout", elapsed)
+	}
+}
+
+func TestWaitReadyDefaultTimeoutIsBoundedWithMeasurementMargin(t *testing.T) {
+	if defaultWaitTimeout < 3*time.Minute {
+		t.Fatalf("defaultWaitTimeout = %s, want at least 3m after the observed 120s timeout under k3s lab load", defaultWaitTimeout)
+	}
+	vm := &VM{opts: Options{}}
+	var deadline time.Time
+	now := time.Now()
+	err := vm.waitReady(context.Background(), func(ctx context.Context, _ string) (string, error) {
+		deadline, _ = ctx.Deadline()
+		return "", nil
+	})
+	if err != nil {
+		t.Fatalf("waitReady() error = %v", err)
+	}
+	if deadline.IsZero() {
+		t.Fatal("waitReady() did not bound the readiness context with a deadline")
+	}
+	remaining := deadline.Sub(now)
+	if remaining < defaultWaitTimeout-time.Second || remaining > defaultWaitTimeout+time.Second {
+		t.Errorf("waitReady() deadline is %s away, want about %s", remaining, defaultWaitTimeout)
 	}
 }
 
@@ -667,5 +691,111 @@ func TestWaitReadyDefaultKeepsOldReadinessCommand(t *testing.T) {
 	}
 	if calls < 1 {
 		t.Errorf("readiness polls = %d, want at least 1", calls)
+	}
+}
+
+func TestValidateHostForwardPorts(t *testing.T) {
+	valid := []string{
+		"tcp:127.0.0.1:41000-:22",
+		"tcp:127.0.0.1:41001-:6443",
+		"udp:127.0.0.1:41002-:8472",
+	}
+	tests := []struct {
+		name      string
+		sshPort   int
+		forwards  []string
+		wantError string
+	}{
+		{name: "unique forwards and ssh", sshPort: 41010, forwards: valid},
+		{name: "dual-protocol guest port shares one host port", sshPort: 41010, forwards: []string{
+			"tcp:127.0.0.1:41000-:8080",
+			"udp:127.0.0.1:41000-:8080",
+		}},
+		{name: "ssh port collides with a forward", sshPort: 41000, forwards: valid, wantError: "duplicate host port 41000"},
+		{name: "two tcp forwards share a host port", sshPort: 41010, forwards: []string{
+			"tcp:127.0.0.1:41000-:22",
+			"tcp:127.0.0.1:41000-:32765",
+		}, wantError: "duplicate host port 41000"},
+		{name: "same host port across protocols for different guests", sshPort: 41010, forwards: []string{
+			"tcp:127.0.0.1:41000-:9100",
+			"udp:127.0.0.1:41000-:8472",
+		}, wantError: "duplicate host port 41000"},
+		{name: "malformed forward", sshPort: 41010, forwards: []string{"tcp:41000-:22"}, wantError: "invalid host forward"},
+		{name: "invalid host port", sshPort: 41010, forwards: []string{"tcp:127.0.0.1:0-:22"}, wantError: "invalid host forward"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateHostForwardPorts(tt.sshPort, tt.forwards)
+			if tt.wantError == "" {
+				if err != nil {
+					t.Fatalf("ValidateHostForwardPorts() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("ValidateHostForwardPorts() error = %v, want containing %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+func TestStartRejectsDuplicateHostForwardBeforeLaunchingQEMU(t *testing.T) {
+	tempDir := t.TempDir()
+	marker := filepath.Join(tempDir, "qemu-started")
+	qemu := filepath.Join(tempDir, "qemu-stub")
+	script := "#!/bin/sh\ntouch " + marker + "\nexec sleep 30\n"
+	if err := os.WriteFile(qemu, []byte(script), 0o700); err != nil {
+		t.Fatalf("write QEMU stub: %v", err)
+	}
+	_, err := Start(context.Background(), Options{
+		QEMUBin:       qemu,
+		KVMPath:       filepath.Join(tempDir, "no-kvm"),
+		OverlayPath:   filepath.Join(tempDir, "overlay.qcow2"),
+		SeedISOPath:   filepath.Join(tempDir, "seed.iso"),
+		CPUs:          1,
+		MemoryMB:      512,
+		SSHUser:       "deploy",
+		SSHKeyPath:    filepath.Join(tempDir, "id_ed25519"),
+		SSHPort:       41000,
+		SerialLogPath: filepath.Join(tempDir, "serial.log"),
+		ExtraHostForwards: []string{
+			"tcp:127.0.0.1:41000-:80",
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "duplicate host port 41000") {
+		t.Fatalf("Start() error = %v, want duplicate host port rejection", err)
+	}
+	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("QEMU stub ran despite duplicate host forwards: marker stat error = %v", statErr)
+	}
+}
+
+func TestAllocateSSHPortAvoidsExtraForwardHostPorts(t *testing.T) {
+	previousPicker := tcpPortPickerFn
+	t.Cleanup(func() { tcpPortPickerFn = previousPicker })
+	calls := 0
+	tcpPortPickerFn = func() (int, io.Closer, error) {
+		port := 41100
+		if calls > 0 {
+			port = 41100 + calls
+		}
+		calls++
+		return port, io.NopCloser(strings.NewReader("")), nil
+	}
+	port, closer, err := allocateSSHPort([]string{"tcp:127.0.0.1:41100-:80"})
+	if err != nil {
+		t.Fatalf("allocateSSHPort() error = %v", err)
+	}
+	if port != 41101 {
+		t.Fatalf("allocateSSHPort() = %d, want 41101 after retrying the colliding pick", port)
+	}
+	if closer == nil {
+		t.Fatal("allocateSSHPort() returned a nil listener")
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("close allocated SSH listener: %v", err)
+	}
+	if calls < 2 {
+		t.Errorf("picker calls = %d, want at least 2 so the collision retry was exercised", calls)
 	}
 }

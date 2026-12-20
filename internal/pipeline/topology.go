@@ -46,6 +46,9 @@ type TopologyOptions struct {
 	// off by default so topology images match the v1 format; enable it only when
 	// the output directory is small (for example a RAM-backed tmpfs).
 	CompressImages bool
+	// WaitTimeout bounds VM readiness for live and as-built boots. Zero uses the
+	// runner's measured default hard timeout.
+	WaitTimeout time.Duration
 	// Templates overrides the embedded role template filesystem. It is nil by
 	// default so builds use render.TemplateFS().
 	Templates fs.FS
@@ -199,8 +202,26 @@ type topologyNodePlan struct {
 	seedISOPath  string
 	overlayPath  string
 	serialLog    string
+	sshPort      int
 	forwards     []string
 	hostForwards map[int]int
+}
+
+func topologyRunnerOptions(plan *topologyNodePlan, keyPath string, extraNICs []runner.NIC, waitTimeout time.Duration) runner.Options {
+	return runner.Options{
+		OverlayPath:          plan.overlayPath,
+		SeedISOPath:          plan.seedISOPath,
+		CPUs:                 plan.node.Resources.CPUs,
+		MemoryMB:             plan.node.Resources.MemoryMB,
+		SSHUser:              plan.spec.Users[0].Name,
+		SSHKeyPath:           keyPath,
+		SSHPort:              plan.sshPort,
+		ExtraHostForwards:    plan.forwards,
+		ExtraNICs:            extraNICs,
+		SerialLogPath:        plan.serialLog,
+		WaitTimeout:          waitTimeout,
+		RequireActionsMarker: true,
+	}
 }
 
 type topologyNetworkRuntime struct {
@@ -358,7 +379,8 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 	}
 
 	plans := make(map[string]*topologyNodePlan, len(expanded))
-	usedHostPorts := make(map[string]struct{})
+	allocator := newHostPortAllocator()
+	defer func() { _ = allocator.release() }()
 	for i, node := range expanded {
 		roles := resolvedRoles[i]
 		roleArtifacts, err := buildNodeRoleArtifacts(node, roles, expanded, links, secrets, templates)
@@ -404,11 +426,13 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		if err := build.CreateOverlay(basePath, overlayPath); err != nil {
 			return TopologyResult{}, fmt.Errorf("node %q: %w", node.Name, err)
 		}
-		forwards, hostForwards, err := computeHostForwardsWithUsed(effectiveSpec, usedHostPorts)
+		if err := ensureOverlayDiskSize(ctx, overlayPath, node.Resources.DiskGB); err != nil {
+			return TopologyResult{}, fmt.Errorf("node %q: resize overlay: %w", node.Name, err)
+		}
+		sshPort, forwards, hostForwards, err := allocateForwardSet(effectiveSpec, allocator)
 		if err != nil {
 			return TopologyResult{}, fmt.Errorf("node %q: allocate host forwards: %w", node.Name, err)
 		}
-		reserveForwardPorts(usedHostPorts, hostForwards)
 		plans[node.Name] = &topologyNodePlan{
 			node:         node,
 			roles:        roles,
@@ -417,6 +441,7 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 			seedISOPath:  seedISOPath,
 			overlayPath:  overlayPath,
 			serialLog:    filepath.Join(nodeWorkDir, "serial.log"),
+			sshPort:      sshPort,
 			forwards:     forwards,
 			hostForwards: hostForwards,
 		}
@@ -474,20 +499,8 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 				extraNICs = append(extraNICs, runner.NIC{MAC: attachment.MAC, Netdev: endpoint})
 			}
 			fleetWave = append(fleetWave, runner.FleetNode{
-				Name: node.Name,
-				Options: runner.Options{
-					OverlayPath:          plan.overlayPath,
-					SeedISOPath:          plan.seedISOPath,
-					CPUs:                 node.Resources.CPUs,
-					MemoryMB:             node.Resources.MemoryMB,
-					SSHUser:              plan.spec.Users[0].Name,
-					SSHKeyPath:           key.PrivateKeyPath,
-					SSHPort:              0,
-					ExtraHostForwards:    plan.forwards,
-					ExtraNICs:            extraNICs,
-					SerialLogPath:        plan.serialLog,
-					RequireActionsMarker: true,
-				},
+				Name:    node.Name,
+				Options: topologyRunnerOptions(plan, key.PrivateKeyPath, extraNICs, opts.WaitTimeout),
 			})
 		}
 		fleetWaves = append(fleetWaves, fleetWave)
@@ -496,6 +509,9 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 	maxParallel := opts.MaxParallel
 	if maxParallel <= 0 {
 		maxParallel = defaultTopologyMaxParallel
+	}
+	if err := allocator.release(); err != nil {
+		return TopologyResult{}, fmt.Errorf("release host port reservations: %w", err)
 	}
 	bootStart := time.Now()
 	fleet, err = runner.StartFleet(ctx, fleetWaves, maxParallel)

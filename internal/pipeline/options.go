@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/judainho/vmforge/internal/build"
 	"github.com/judainho/vmforge/internal/spec"
@@ -15,7 +16,10 @@ type Options struct {
 	CacheDir  string
 	WorkDir   string
 	OutputDir string
-	Build     func(context.Context, spec.VMSpec, Options) (Result, error)
+	// WaitTimeout bounds VM readiness for live and as-built boots. Zero uses the
+	// runner's measured default hard timeout.
+	WaitTimeout time.Duration
+	Build       func(context.Context, spec.VMSpec, Options) (Result, error)
 }
 
 func resolveOptions(opts Options) (Options, func(), error) {

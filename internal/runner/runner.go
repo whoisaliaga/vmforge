@@ -21,9 +21,12 @@ import (
 )
 
 const (
-	defaultQEMUBin          = "qemu-system-x86_64"
-	defaultKVMPath          = "/dev/kvm"
-	defaultWaitTimeout      = 120 * time.Second
+	defaultQEMUBin = "qemu-system-x86_64"
+	defaultKVMPath = "/dev/kvm"
+	// Measured k3s lab readiness was 14-28s per node; 300s keeps the hard
+	// timeout of ADR-0002 with a wide margin over that measurement. Callers may
+	// configure runner.Options.WaitTimeout.
+	defaultWaitTimeout      = 300 * time.Second
 	sshDialTimeout          = 5 * time.Second
 	readinessPollEvery      = time.Second
 	stopGracePeriod         = 3 * time.Second
@@ -286,14 +289,25 @@ func Start(ctx context.Context, opts Options) (*VM, error) {
 	if err := validateExtraNICs(opts.ExtraNICs); err != nil {
 		return nil, err
 	}
+	var sshListener io.Closer
 	if opts.SSHPort == 0 {
-		port, err := freeTCPPort()
+		port, closer, err := allocateSSHPort(opts.ExtraHostForwards)
 		if err != nil {
 			return nil, err
 		}
 		opts.SSHPort = port
+		sshListener = closer
+	}
+	if err := ValidateHostForwardPorts(opts.SSHPort, opts.ExtraHostForwards); err != nil {
+		if sshListener != nil {
+			_ = sshListener.Close()
+		}
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
+		if sshListener != nil {
+			_ = sshListener.Close()
+		}
 		return nil, err
 	}
 
@@ -309,6 +323,12 @@ func Start(ctx context.Context, opts Options) (*VM, error) {
 	vm.cmd = exec.CommandContext(ctx, opts.QEMUBin, buildQEMUArgs(opts, opts.SSHPort, hasKVM)...)
 	vm.cmd.Stdout = &vm.output
 	vm.cmd.Stderr = &vm.output
+	// Release the probe listener only now, just before QEMU binds the port.
+	if sshListener != nil {
+		if err := sshListener.Close(); err != nil {
+			return nil, fmt.Errorf("release selected SSH host port: %w", err)
+		}
+	}
 	if err := vm.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start QEMU: %w", err)
 	}
@@ -570,12 +590,11 @@ func detectKVM(path string) bool {
 }
 
 func freeTCPPort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	port, closer, err := listenFreeTCPPort()
 	if err != nil {
-		return 0, fmt.Errorf("select free localhost TCP port: %w", err)
+		return 0, err
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	if err := listener.Close(); err != nil {
+	if err := closer.Close(); err != nil {
 		return 0, fmt.Errorf("release selected localhost TCP port: %w", err)
 	}
 	return port, nil

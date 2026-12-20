@@ -7,9 +7,23 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/judainho/vmforge/internal/spec"
 )
+
+// undeclaredReobserveDelay is the pause between stability observations of an
+// undeclared non-loopback listener.
+var undeclaredReobserveDelay = time.Second
+
+// undeclaredReobserveObservations is how many consecutive re-observations an
+// undeclared non-loopback listener must survive to be reported. The measured
+// transient listeners of the k3s lab (ephemeral UDP sockets bound to
+// 0.0.0.0) lasted less than one second and never appeared in two consecutive
+// one-second samples; requiring continuous presence across five one-second
+// observations (about five seconds) still fails a real undeclared listener
+// while dropping startup transients.
+var undeclaredReobserveObservations = 5
 
 // Prober abstracts every privileged and unprivileged observation needed by Verify.
 // Behavioral probes return acceptance or reachability, not configuration text.
@@ -98,6 +112,9 @@ func Observe(ctx context.Context, input spec.VMSpec, p Prober) (Observed, error)
 		return obs, observationError("UDP listeners", err)
 	}
 	obs.Listeners = append(obs.Listeners, udpListeners...)
+	if err := confirmUndeclaredListeners(ctx, input, p, &obs); err != nil {
+		return obs, err
+	}
 
 	linkOutput, err := p.Run(ctx, "ip -j link")
 	if err != nil {
@@ -141,6 +158,115 @@ func Observe(ctx context.Context, input spec.VMSpec, p Prober) (Observed, error)
 	}
 
 	return obs, nil
+}
+
+// confirmUndeclaredListeners re-observes undeclared non-loopback listeners
+// across a bounded stability window and drops any candidate that is not
+// continuously present in every observation. Transient client sockets vanish
+// within the window; persistent listeners remain and still fail the check.
+// Declared and baseline listeners from the first snapshot are preserved.
+func confirmUndeclaredListeners(ctx context.Context, input spec.VMSpec, p Prober, obs *Observed) error {
+	declared := make(map[string]struct{}, len(input.Firewall.Allow))
+	for _, rule := range input.Firewall.Allow {
+		declared[portID(rule.Proto, rule.Port)] = struct{}{}
+	}
+	baselineIDs := make(map[string]struct{})
+	for _, listener := range baselineWithDHCP(input, DefaultBaseline) {
+		if listener.Scope != ScopeAny {
+			continue
+		}
+		baselineIDs[portID(listener.Proto, listener.Port)] = struct{}{}
+	}
+	candidates := make(map[string]struct{})
+	for _, listener := range obs.Listeners {
+		if listener.Scope != ScopeAny {
+			continue
+		}
+		id := portID(listener.Proto, listener.Port)
+		if _, ok := declared[id]; ok {
+			continue
+		}
+		if _, ok := baselineIDs[id]; ok {
+			continue
+		}
+		candidates[id] = struct{}{}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	observations := undeclaredReobserveObservations
+	if observations < 1 {
+		observations = 1
+	}
+	for observation := 0; observation < observations && len(candidates) > 0; observation++ {
+		select {
+		case <-ctx.Done():
+			return observationError("undeclared listener re-observation", ctx.Err())
+		case <-time.After(undeclaredReobserveDelay):
+		}
+		seen, err := observeListenerIDs(ctx, p)
+		if err != nil {
+			return err
+		}
+		for id := range candidates {
+			if _, present := seen[id]; !present {
+				delete(candidates, id)
+			}
+		}
+	}
+
+	filtered := make([]Listener, 0, len(obs.Listeners))
+	for _, listener := range obs.Listeners {
+		if listener.Scope != ScopeAny {
+			filtered = append(filtered, listener)
+			continue
+		}
+		id := portID(listener.Proto, listener.Port)
+		if _, ok := declared[id]; ok {
+			filtered = append(filtered, listener)
+			continue
+		}
+		if _, ok := baselineIDs[id]; ok {
+			filtered = append(filtered, listener)
+			continue
+		}
+		if _, ok := candidates[id]; ok {
+			filtered = append(filtered, listener)
+		}
+	}
+	obs.Listeners = filtered
+	return nil
+}
+
+// observeListenerIDs reads the current non-loopback TCP and UDP listeners of
+// the guest as port identifiers.
+func observeListenerIDs(ctx context.Context, p Prober) (map[string]struct{}, error) {
+	seen := make(map[string]struct{})
+	for _, snapshot := range []struct {
+		command string
+		proto   string
+		label   string
+	}{
+		{command: "ss -tln", proto: "tcp", label: "TCP listeners re-observation"},
+		{command: "ss -uln", proto: "udp", label: "UDP listeners re-observation"},
+	} {
+		output, err := p.Run(ctx, snapshot.command)
+		if err != nil {
+			return nil, observationError(snapshot.label, err)
+		}
+		listeners, err := parseListeners(output, snapshot.proto)
+		if err != nil {
+			return nil, observationError(snapshot.label, err)
+		}
+		for _, listener := range listeners {
+			if listener.Scope != ScopeAny {
+				continue
+			}
+			seen[portID(listener.Proto, listener.Port)] = struct{}{}
+		}
+	}
+	return seen, nil
 }
 
 // Verify observes a ready VM and evaluates it against the versioned default baseline.

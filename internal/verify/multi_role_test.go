@@ -25,7 +25,7 @@ func TestEvaluateTopologyRunsChecksForEveryResolvedRole(t *testing.T) {
 	})
 	node := NodeInput{
 		Name:  "hub",
-		Spec:  spec.VMSpec{},
+		Spec:  spec.VMSpec{Firewall: spec.Firewall{Allow: []spec.FirewallRule{{Port: 9200, Proto: "tcp"}}}},
 		Roles: []catalog.ResolvedRole{first, second},
 	}
 	checks, err := EvaluateTopology(context.Background(), []NodeInput{node}, map[string]Prober{"hub": prober}, nil, nil)

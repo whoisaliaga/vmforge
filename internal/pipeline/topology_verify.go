@@ -174,7 +174,8 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 	}()
 
 	plans := make(map[string]*topologyNodePlan, len(expanded))
-	usedHostPorts := make(map[string]struct{})
+	allocator := newHostPortAllocator()
+	defer func() { _ = allocator.release() }()
 	for i, node := range expanded {
 		roles := resolvedRoles[i]
 		effectiveSpec, specErr := EffectiveVMSpec(node, roles...)
@@ -206,11 +207,10 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		if overlayErr := build.CreateOverlay(imagePath, overlayPath); overlayErr != nil {
 			return nil, fmt.Errorf("node %q: %w", node.Name, overlayErr)
 		}
-		forwards, hostForwards, forwardErr := computeHostForwardsWithUsed(effectiveSpec, usedHostPorts)
+		sshPort, forwards, hostForwards, forwardErr := allocateForwardSet(effectiveSpec, allocator)
 		if forwardErr != nil {
 			return nil, fmt.Errorf("node %q: allocate host forwards: %w", node.Name, forwardErr)
 		}
-		reserveForwardPorts(usedHostPorts, hostForwards)
 		plans[node.Name] = &topologyNodePlan{
 			node:         node,
 			roles:        roles,
@@ -219,6 +219,7 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 			seedISOPath:  seedISOPath,
 			overlayPath:  overlayPath,
 			serialLog:    filepath.Join(nodeWorkDir, "serial.log"),
+			sshPort:      sshPort,
 			forwards:     forwards,
 			hostForwards: hostForwards,
 		}
@@ -276,20 +277,8 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 				extraNICs = append(extraNICs, runner.NIC{MAC: attachment.MAC, Netdev: endpoint})
 			}
 			fleetWave = append(fleetWave, runner.FleetNode{
-				Name: node.Name,
-				Options: runner.Options{
-					OverlayPath:          plan.overlayPath,
-					SeedISOPath:          plan.seedISOPath,
-					CPUs:                 node.Resources.CPUs,
-					MemoryMB:             node.Resources.MemoryMB,
-					SSHUser:              plan.spec.Users[0].Name,
-					SSHKeyPath:           key.PrivateKeyPath,
-					SSHPort:              0,
-					ExtraHostForwards:    plan.forwards,
-					ExtraNICs:            extraNICs,
-					SerialLogPath:        plan.serialLog,
-					RequireActionsMarker: true,
-				},
+				Name:    node.Name,
+				Options: topologyRunnerOptions(plan, key.PrivateKeyPath, extraNICs, opts.WaitTimeout),
 			})
 		}
 		fleetWaves = append(fleetWaves, fleetWave)
@@ -298,6 +287,9 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 	maxParallel := opts.MaxParallel
 	if maxParallel <= 0 {
 		maxParallel = defaultTopologyMaxParallel
+	}
+	if err := allocator.release(); err != nil {
+		return nil, fmt.Errorf("release host port reservations: %w", err)
 	}
 	fleet, err = runner.StartFleet(ctx, fleetWaves, maxParallel)
 	if err != nil {

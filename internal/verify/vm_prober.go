@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,15 +23,25 @@ const (
 	defaultDenyBanner   = "vmforge-default-deny"
 )
 
+// DefaultDenyProbePorts is the ordered list of guest TCP ports the
+// default-deny firewall probe tries. Every candidate is above the registered
+// port range and below the Linux ephemeral range (32768-60999 measured on the
+// supported Ubuntu image), so an outgoing guest connection cannot hold the
+// probe port as its local port. The port is also checked against guest
+// listening and established sockets before use, and a bind failure retries the
+// next candidate.
+var DefaultDenyProbePorts = []int{32767, 32766, 32765, 32764}
+
 // VMProber observes a running runner.VM through SSH and QEMU host forwards.
 // HostForwards maps guest ports to ports on the SSH address's host. It must
-// include every declared port and an unused guest port >= 32768 for default-deny.
+// include every declared port and the candidate guest ports for default-deny.
 type VMProber struct {
 	vm           *runner.VM
 	signer       ssh.Signer
 	sshAddress   string
 	sshHost      string
 	hostForwards map[int]int
+	runFn        func(context.Context, string) (string, error)
 }
 
 // NewVMProber constructs a concrete prober using the ephemeral build private key.
@@ -69,6 +78,9 @@ func NewVMProber(vm *runner.VM, buildKeyPath, sshAddress string, hostForwards ma
 
 // Run executes an in-guest observation command through the runner's SSH client.
 func (p *VMProber) Run(ctx context.Context, command string) (string, error) {
+	if p.runFn != nil {
+		return p.runFn(ctx, command)
+	}
 	return p.vm.Run(ctx, command)
 }
 
@@ -187,42 +199,17 @@ func probeTCPBanner(ctx context.Context, address, expected string) (bool, error)
 }
 
 // DefaultDenyReachable starts a temporary non-loopback TCP listener on an
-// undeclared forwarded ephemeral port, probes it from the host, and cleans it up.
+// undeclared non-ephemeral forwarded port, probes it from the host, and cleans it up.
 func (p *VMProber) DefaultDenyReachable(ctx context.Context, declared []spec.FirewallRule) (reachable bool, returnErr error) {
-	port, err := p.defaultDenyPort(declared)
+	port, cleanup, err := p.startDefaultDenyListener(ctx, declared)
 	if err != nil {
 		return false, err
 	}
-	pidPath := fmt.Sprintf("/tmp/vmforge-default-deny-%d.pid", port)
-	script := fmt.Sprintf(
-		`import os,socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",%d)); s.listen(); f=open("%s","w"); f.write(str(os.getpid())); f.close(); s.settimeout(30); c,_=s.accept(); c.sendall(b"`+defaultDenyBanner+`"); c.close()`,
-		port, pidPath,
-	)
-	startCommand := "nohup python3 -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
-	if _, err := p.Run(ctx, startCommand); err != nil {
-		return false, fmt.Errorf("start default-deny listener on tcp/%d: %w", port, err)
-	}
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), probeCleanupTimeout)
-		defer cancel()
-		cleanup := "if test -r " + shellQuote(pidPath) + "; then kill \"$(cat " + shellQuote(pidPath) + ")\" 2>/dev/null || true; fi; rm -f " + shellQuote(pidPath)
-		if _, err := p.Run(cleanupCtx, cleanup); err != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("clean up default-deny listener on tcp/%d: %w", port, err))
+		if err := cleanup(); err != nil {
+			returnErr = errors.Join(returnErr, err)
 		}
 	}()
-
-	startCtx, cancel := context.WithTimeout(ctx, probeStartTimeout)
-	defer cancel()
-	for {
-		if _, err := p.Run(startCtx, "test -s "+shellQuote(pidPath)); err == nil {
-			break
-		}
-		select {
-		case <-startCtx.Done():
-			return false, fmt.Errorf("default-deny listener on tcp/%d did not start: %w", port, startCtx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 	hostPort, ok := p.hostForwards[port]
 	if !ok {
 		return false, fmt.Errorf("no host forward for guest port %d", port)
@@ -231,26 +218,142 @@ func (p *VMProber) DefaultDenyReachable(ctx context.Context, declared []spec.Fir
 	return probeTCPBanner(ctx, address, defaultDenyBanner)
 }
 
-func (p *VMProber) defaultDenyPort(declared []spec.FirewallRule) (int, error) {
-	declaredTCP := make(map[int]struct{}, len(declared))
+func (p *VMProber) defaultDenyCandidates(declared []spec.FirewallRule) []int {
+	declaredPorts := make(map[int]struct{}, len(declared))
 	for _, rule := range declared {
-		if rule.Proto == "tcp" {
-			declaredTCP[rule.Port] = struct{}{}
-		}
+		declaredPorts[rule.Port] = struct{}{}
 	}
-	ports := make([]int, 0, len(p.hostForwards))
-	for port := range p.hostForwards {
-		if port < 32768 {
+	candidates := make([]int, 0, len(DefaultDenyProbePorts))
+	for _, port := range DefaultDenyProbePorts {
+		if _, forwarded := p.hostForwards[port]; !forwarded {
 			continue
 		}
-		if _, ok := declaredTCP[port]; ok {
+		if _, used := declaredPorts[port]; used {
 			continue
 		}
-		ports = append(ports, port)
+		candidates = append(candidates, port)
 	}
-	if len(ports) == 0 {
-		return 0, fmt.Errorf("default-deny probe requires an undeclared forwarded TCP guest port >= 32768")
+	return candidates
+}
+
+func (p *VMProber) startDefaultDenyListener(ctx context.Context, declared []spec.FirewallRule) (int, func() error, error) {
+	candidates := p.defaultDenyCandidates(declared)
+	if len(candidates) == 0 {
+		return 0, nil, fmt.Errorf("default-deny probe requires an undeclared forwarded TCP guest port from the non-ephemeral candidate list %v", DefaultDenyProbePorts)
 	}
-	sort.Ints(ports)
-	return ports[0], nil
+	busy, err := p.busyGuestTCPPorts(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	var reasons []string
+	for _, port := range candidates {
+		if busy[port] {
+			reasons = append(reasons, fmt.Sprintf("tcp/%d busy (guest socket present)", port))
+			continue
+		}
+		pidPath := fmt.Sprintf("/tmp/vmforge-default-deny-%d.pid", port)
+		errPath := fmt.Sprintf("/tmp/vmforge-default-deny-%d.err", port)
+		script := defaultDenyListenerScript(port, pidPath, errPath)
+		startCommand := "nohup python3 -c " + shellQuote(script) + " </dev/null >/dev/null 2>&1 &"
+		if _, err := p.Run(ctx, startCommand); err != nil {
+			return 0, nil, fmt.Errorf("start default-deny listener on tcp/%d: %w", port, err)
+		}
+		bindErr, err := p.waitDefaultDenyStart(ctx, port, pidPath, errPath)
+		if err != nil {
+			return 0, nil, err
+		}
+		if bindErr != "" {
+			reasons = append(reasons, fmt.Sprintf("tcp/%d bind failed: %s", port, bindErr))
+			if cleanupErr := p.cleanupDefaultDenyPaths(port, pidPath, errPath); cleanupErr != nil {
+				reasons = append(reasons, fmt.Sprintf("tcp/%d cleanup failed: %v", port, cleanupErr))
+			}
+			continue
+		}
+		cleanup := func() error {
+			return p.cleanupDefaultDenyPaths(port, pidPath, errPath)
+		}
+		return port, cleanup, nil
+	}
+	return 0, nil, fmt.Errorf("default-deny probe found no usable guest TCP port: %s", strings.Join(reasons, "; "))
+}
+
+func (p *VMProber) busyGuestTCPPorts(ctx context.Context) (map[int]bool, error) {
+	output, err := p.Run(ctx, "ss -tan")
+	if err != nil {
+		return nil, fmt.Errorf("observe guest TCP sockets: %w", err)
+	}
+	listeners, err := parseListeners(output, "tcp")
+	if err != nil {
+		return nil, fmt.Errorf("observe guest TCP sockets: %w", err)
+	}
+	busy := make(map[int]bool, len(listeners))
+	for _, listener := range listeners {
+		busy[listener.Port] = true
+	}
+	return busy, nil
+}
+
+func (p *VMProber) waitDefaultDenyStart(ctx context.Context, port int, pidPath, errPath string) (string, error) {
+	startCtx, cancel := context.WithTimeout(ctx, probeStartTimeout)
+	defer cancel()
+	statusCommand := "if test -s " + shellQuote(pidPath) + "; then printf started; elif test -s " + shellQuote(errPath) +
+		"; then printf failed; cat " + shellQuote(errPath) + "; else printf pending; fi"
+	var lastRunErr error
+	for {
+		output, runErr := p.Run(startCtx, statusCommand)
+		if runErr == nil {
+			switch {
+			case strings.HasPrefix(output, "started"):
+				return "", nil
+			case strings.HasPrefix(output, "failed"):
+				detail := strings.TrimSpace(strings.TrimPrefix(output, "failed"))
+				if detail == "" {
+					detail = "bind failed without detail"
+				}
+				return detail, nil
+			}
+		} else {
+			lastRunErr = runErr
+		}
+		select {
+		case <-startCtx.Done():
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("default-deny listener on tcp/%d did not start: %w (timeout waiting for bind status)", port, ctx.Err())
+			}
+			if lastRunErr != nil {
+				return "", fmt.Errorf("default-deny listener on tcp/%d did not start: timeout after %s waiting for bind status; last status check: %v", port, probeStartTimeout, lastRunErr)
+			}
+			return "", fmt.Errorf("default-deny listener on tcp/%d did not start: timeout after %s waiting for bind status", port, probeStartTimeout)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (p *VMProber) cleanupDefaultDenyPaths(port int, pidPath, errPath string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), probeCleanupTimeout)
+	defer cancel()
+	command := "if test -r " + shellQuote(pidPath) + "; then kill \"$(cat " + shellQuote(pidPath) + ")\" 2>/dev/null || true; fi; rm -f " +
+		shellQuote(pidPath) + " " + shellQuote(errPath)
+	if _, err := p.Run(cleanupCtx, command); err != nil {
+		return fmt.Errorf("clean up default-deny listener on tcp/%d: %w", port, err)
+	}
+	return nil
+}
+
+func defaultDenyListenerScript(port int, pidPath, errPath string) string {
+	return "import os,socket\n" +
+		"s=socket.socket()\n" +
+		"s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\n" +
+		"try:\n" +
+		"    s.bind((\"0.0.0.0\"," + strconv.Itoa(port) + "))\n" +
+		"except OSError as e:\n" +
+		"    f=open(" + strconv.Quote(errPath) + ",\"w\"); f.write(\"[Errno %d] %s\" % (e.errno,e.strerror)); f.close()\n" +
+		"    raise SystemExit(1)\n" +
+		"s.listen()\n" +
+		"f=open(" + strconv.Quote(pidPath) + ",\"w\"); f.write(str(os.getpid())); f.close()\n" +
+		"s.settimeout(30)\n" +
+		"try:\n" +
+		"    c,_=s.accept(); c.sendall(b\"" + defaultDenyBanner + "\"); c.close()\n" +
+		"except Exception:\n" +
+		"    pass\n"
 }

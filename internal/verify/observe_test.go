@@ -10,10 +10,8 @@ import (
 	"github.com/judainho/vmforge/internal/spec"
 )
 
-func TestVerifyWithFakeProber(t *testing.T) {
-	input := fullSpec()
-	prober := newFakeProber()
-	prober.outputs = map[string]string{
+func verifyFixtureOutputs() map[string]string {
+	return map[string]string{
 		"dpkg-query -W -f='${Status}' -- 'nginx' 2>/dev/null || true":     "install ok installed",
 		"dpkg-query -W -f='${Status}' -- 'docker.io' 2>/dev/null || true": "install ok installed",
 		"id -- 'deploy' 2>/dev/null || true":                              "uid=1000(deploy) gid=1000(deploy) groups=1000(deploy)",
@@ -21,22 +19,38 @@ func TestVerifyWithFakeProber(t *testing.T) {
 		"cat '/home/deploy/.ssh/authorized_keys' 2>/dev/null || true":     testKeyDeploy + "\n",
 		"systemctl is-active 'nginx.service' 2>/dev/null || true":         "active\n",
 		"systemctl is-active 'ssh.service' 2>/dev/null || true":           "active\n",
-		"ss -tln": "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n" +
-			"LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n" +
-			"LISTEN 0 128 [::]:443 [::]:*\n" +
-			"LISTEN 0 128 127.0.0.53%lo:53 0.0.0.0:*\n" +
-			"LISTEN 0 128 [::1]:9000 [::]:*\n",
-		"ss -uln": "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n" +
-			"UNCONN 0 0 10.0.2.15:53 0.0.0.0:*\n" +
-			"UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n",
+		"ss -tln":    verifyFixtureTCPListeners,
+		"ss -uln":    verifyFixtureUDPListeners,
 		"ip -j link": `[{"ifname":"lo","operstate":"UNKNOWN","flags":["LOOPBACK","UP"]},{"ifname":"eth0","operstate":"UP","flags":["BROADCAST","UP"]}]`,
 		"ip -j addr": `[{"ifname":"eth0","addr_info":[{"family":"inet","local":"10.0.2.15","prefixlen":24},{"family":"inet6","local":"fe80::1","prefixlen":64}]}]`,
 	}
+}
+
+const (
+	verifyFixtureTCPListeners = "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n" +
+		"LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n" +
+		"LISTEN 0 128 [::]:443 [::]:*\n" +
+		"LISTEN 0 128 127.0.0.53%lo:53 0.0.0.0:*\n" +
+		"LISTEN 0 128 [::1]:9000 [::]:*\n"
+	verifyFixtureUDPListeners = "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n" +
+		"UNCONN 0 0 10.0.2.15:53 0.0.0.0:*\n" +
+		"UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*\n"
+)
+
+func newPassingVerifyProber() *fakeProber {
+	prober := newFakeProber()
+	prober.outputs = verifyFixtureOutputs()
 	prober.passwordAccepted = false
 	prober.rootAccepted = false
 	prober.keyLogin = map[string]bool{"deploy": true}
 	prober.reachable = map[string]bool{"tcp/22": true, "tcp/443": true, "udp/53": true}
 	prober.defaultDenyReachable = false
+	return prober
+}
+
+func TestVerifyWithFakeProber(t *testing.T) {
+	input := fullSpec()
+	prober := newPassingVerifyProber()
 
 	checks, err := Verify(context.Background(), input, prober)
 	if err != nil {
@@ -120,6 +134,143 @@ func TestObserveBuildsCompleteSnapshot(t *testing.T) {
 	}
 }
 
+func TestVerifyPortUndeclaredReobservesTransientAndPersistentListeners(t *testing.T) {
+	previousDelay := undeclaredReobserveDelay
+	undeclaredReobserveDelay = 0
+	t.Cleanup(func() { undeclaredReobserveDelay = previousDelay })
+
+	withTCPListener := verifyFixtureTCPListeners + "LISTEN 0 128 10.0.2.15:32767 0.0.0.0:*\n"
+	withUDPListener := verifyFixtureUDPListeners + "UNCONN 0 0 10.0.2.15:50446 0.0.0.0:*\n"
+	emptyListeners := "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n"
+	repeatOutput := func(output string, count int) []string {
+		repeated := make([]string, count)
+		for i := range repeated {
+			repeated[i] = output
+		}
+		return repeated
+	}
+	observations := undeclaredReobserveObservations
+
+	tests := []struct {
+		name                string
+		sequences           map[string][]string
+		wantPassed          bool
+		wantText            string
+		wantTCPObservations int
+	}{
+		{
+			name:                "transient TCP listener vanishes",
+			sequences:           map[string][]string{"ss -tln": {withTCPListener, verifyFixtureTCPListeners}},
+			wantPassed:          true,
+			wantText:            "none",
+			wantTCPObservations: 2,
+		},
+		{
+			name:                "persistent TCP listener fails after the stability window",
+			sequences:           map[string][]string{"ss -tln": repeatOutput(withTCPListener, 1+observations)},
+			wantPassed:          false,
+			wantText:            "tcp/32767",
+			wantTCPObservations: 1 + observations,
+		},
+		{
+			name:                "transient UDP listener vanishes",
+			sequences:           map[string][]string{"ss -uln": {withUDPListener, verifyFixtureUDPListeners}},
+			wantPassed:          true,
+			wantText:            "none",
+			wantTCPObservations: 2,
+		},
+		{
+			name:                "persistent UDP listener fails after the stability window",
+			sequences:           map[string][]string{"ss -uln": repeatOutput(withUDPListener, 1+observations)},
+			wantPassed:          false,
+			wantText:            "udp/50446",
+			wantTCPObservations: 1 + observations,
+		},
+		{
+			name: "listener that survives one re-observation then vanishes passes",
+			sequences: map[string][]string{
+				"ss -tln": {withTCPListener, withTCPListener, verifyFixtureTCPListeners},
+			},
+			wantPassed:          true,
+			wantText:            "none",
+			wantTCPObservations: 3,
+		},
+		{
+			name: "declared and baseline listeners survive re-observation",
+			sequences: map[string][]string{
+				"ss -tln": {withTCPListener, emptyListeners},
+				"ss -uln": {
+					verifyFixtureUDPListeners + "UNCONN 0 0 10.0.2.15:68 0.0.0.0:*\n",
+					emptyListeners,
+				},
+			},
+			wantPassed:          true,
+			wantText:            "none",
+			wantTCPObservations: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prober := newPassingVerifyProber()
+			prober.sequences = tt.sequences
+			if tt.name == "declared and baseline listeners survive re-observation" {
+				prober.outputs["ss -uln"] = verifyFixtureUDPListeners + "UNCONN 0 0 10.0.2.15:68 0.0.0.0:*\n"
+			}
+			checks, err := Verify(context.Background(), fullSpec(), prober)
+			if err != nil {
+				t.Fatalf("Verify() error = %v", err)
+			}
+			undeclared := findCheck(t, checks, "port.undeclared")
+			if undeclared.Passed != tt.wantPassed {
+				t.Fatalf("port.undeclared = %#v, want passed=%t", undeclared, tt.wantPassed)
+			}
+			if undeclared.Observed != tt.wantText {
+				t.Errorf("port.undeclared observed = %q, want %q", undeclared.Observed, tt.wantText)
+			}
+			tcpObservations := 0
+			for _, command := range prober.commands {
+				if command == "ss -tln" {
+					tcpObservations++
+				}
+			}
+			if tcpObservations != tt.wantTCPObservations {
+				t.Errorf("ss -tln observations = %d, want %d", tcpObservations, tt.wantTCPObservations)
+			}
+			if tt.name == "declared and baseline listeners survive re-observation" {
+				if listen := findCheck(t, checks, "port.tcp/443.listen"); !listen.Passed {
+					t.Errorf("declared listener check changed under re-observation: %#v", listen)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifyPortUndeclaredLoopbackDoesNotTriggerReobservation(t *testing.T) {
+	previousDelay := undeclaredReobserveDelay
+	undeclaredReobserveDelay = 0
+	t.Cleanup(func() { undeclaredReobserveDelay = previousDelay })
+
+	prober := newPassingVerifyProber()
+	prober.outputs["ss -tln"] = verifyFixtureTCPListeners + "LISTEN 0 128 127.0.0.1:4242 0.0.0.0:*\n"
+	checks, err := Verify(context.Background(), fullSpec(), prober)
+	if err != nil {
+		t.Fatalf("Verify() error = %v", err)
+	}
+	if check := findCheck(t, checks, "port.undeclared"); !check.Passed || check.Observed != "none" {
+		t.Fatalf("loopback-only listener affected port.undeclared: %#v", check)
+	}
+	tcpObservations := 0
+	for _, command := range prober.commands {
+		if command == "ss -tln" {
+			tcpObservations++
+		}
+	}
+	if tcpObservations != 1 {
+		t.Errorf("ss -tln observations = %d, want 1 (loopback must not trigger re-observation)", tcpObservations)
+	}
+}
+
 func TestObservePropagatesCommandAndProbeErrors(t *testing.T) {
 	t.Run("command", func(t *testing.T) {
 		prober := newFakeProber()
@@ -152,6 +303,7 @@ func TestObservePropagatesCommandAndProbeErrors(t *testing.T) {
 
 type fakeProber struct {
 	outputs              map[string]string
+	sequences            map[string][]string
 	commands             []string
 	runErr               error
 	passwordAccepted     bool
@@ -179,6 +331,11 @@ func (p *fakeProber) Run(_ context.Context, command string) (string, error) {
 	p.commands = append(p.commands, command)
 	if p.runErr != nil {
 		return "", p.runErr
+	}
+	if queue := p.sequences[command]; len(queue) > 0 {
+		output := queue[0]
+		p.sequences[command] = queue[1:]
+		return output, nil
 	}
 	output, ok := p.outputs[command]
 	if !ok {
