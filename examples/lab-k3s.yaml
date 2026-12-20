@@ -1,0 +1,15 @@
+name: lab-k3s
+networks:
+  - name: lab
+    kind: isolated
+    cidr: 10.10.0.0/24
+nodes:
+  - name: server
+    role: k3s-server
+    resources: { cpus: 2, memory_mb: 2048, disk_gb: 10 }
+    networks: [lab]
+  - name: agent
+    role: k3s-agent
+    count: 2
+    resources: { cpus: 1, memory_mb: 1024, disk_gb: 10 }
+    networks: [lab]

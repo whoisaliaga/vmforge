@@ -27,6 +27,7 @@ func TestExampleTopologyValidatesThroughCLI(t *testing.T) {
 	}{
 		{name: "lab-exporters.yaml", fragments: []string{"lab-exporters", "nodes: 2", "networks: 1", "cpus: 2", "memory_mb: 2048"}},
 		{name: "lab-monitoring.yaml", fragments: []string{"lab-monitoring", "nodes: 3", "networks: 1", "cpus: 3", "memory_mb: 3584"}},
+		{name: "lab-k3s.yaml", fragments: []string{"lab-k3s", "nodes: 3", "networks: 1", "cpus: 4", "memory_mb: 4096"}},
 		{name: "web-docker-tls.yaml", fragments: []string{"web-docker-tls", "nodes: 1", "networks: 1", "cpus: 2", "memory_mb: 2048"}},
 	}
 	for _, tt := range tests {

@@ -1,0 +1,50 @@
+role: k3s-server
+version: 1
+tier: curated
+summary: Lightweight Kubernetes (k3s) control-plane and server node
+sources:
+  - id: k3s
+    kind: file
+    url: https://github.com/k3s-io/k3s/releases/download/v1.37.4+k3s1/k3s
+    sha256: ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107
+secrets:
+  - name: cluster_token
+    bytes: 32
+actions:
+  - do: fetch_file
+    source: k3s
+    dest: /usr/local/bin/k3s
+    mode: "0755"
+  - do: write_template
+    template: k3s-server-config.yaml
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0600"
+  - do: write_template
+    template: k3s-server.service
+    dest: /etc/systemd/system/k3s.service
+    mode: "0644"
+  - do: systemd_enable
+    unit: k3s.service
+expose:
+  - port: 6443
+    proto: tcp
+    name: api
+  - port: 10250
+    proto: tcp
+    name: kubelet
+  - port: 8472
+    proto: udp
+    name: flannel
+provides:
+  - name: k3s-api
+    via: api
+checks:
+  - kind: systemd_active
+    unit: k3s.service
+  - kind: tcp_listen
+    port: 6443
+  - kind: http_get
+    scheme: https
+    port: 6443
+    path: /healthz
+    expect: [401]

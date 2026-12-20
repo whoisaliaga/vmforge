@@ -1,0 +1,9 @@
+token: {{ index .Secrets "cluster_token" }}
+node-ip: {{ .Self.IP }}
+tls-san:
+  - {{ .Self.IP }}
+write-kubeconfig-mode: "0600"
+flannel-iface: net0
+disable:
+  - traefik
+  - servicelb

@@ -1,0 +1,4 @@
+{{ with index (index .Providers "k3s-api") 0 }}server: https://{{ .IP }}:{{ .Port }}
+{{ end }}token: {{ index .Secrets "cluster_token" }}
+node-ip: {{ .Self.IP }}
+flannel-iface: net0
