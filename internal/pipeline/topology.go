@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -45,6 +46,9 @@ type TopologyOptions struct {
 	// off by default so topology images match the v1 format; enable it only when
 	// the output directory is small (for example a RAM-backed tmpfs).
 	CompressImages bool
+	// Templates overrides the embedded role template filesystem. It is nil by
+	// default so builds use render.TemplateFS().
+	Templates fs.FS
 }
 
 // TopologyResult identifies the artifacts and verification verdict of a topology.
@@ -62,17 +66,34 @@ type TopologyResult struct {
 // from its role recipe: role packages, systemd_enable services, and exposed
 // ports (plus SSH) in the firewall. Topology NICs are never part of the spec;
 // they are rendered as ExtraNICs and verified as topology NICs.
-func EffectiveVMSpec(node topology.ExpandedNode, resolved catalog.ResolvedRole) (spec.VMSpec, error) {
-	if resolved.Role.Role == "" {
+func EffectiveVMSpec(node topology.ExpandedNode, resolvedRoles ...catalog.ResolvedRole) (spec.VMSpec, error) {
+	if len(resolvedRoles) == 0 {
 		return spec.VMSpec{}, fmt.Errorf("node %q: resolved role is required", node.Name)
 	}
-	if resolved.Role.Role != node.Role {
-		return spec.VMSpec{}, fmt.Errorf("node %q: resolved role %q does not match node role %q", node.Name, resolved.Role.Role, node.Role)
+	roleNames := node.RoleNames()
+	if len(roleNames) == 0 {
+		return spec.VMSpec{}, fmt.Errorf("node %q: node has no roles", node.Name)
 	}
+	if len(resolvedRoles) != len(roleNames) {
+		return spec.VMSpec{}, fmt.Errorf("node %q: got %d resolved roles, want %d", node.Name, len(resolvedRoles), len(roleNames))
+	}
+	for i, resolved := range resolvedRoles {
+		if resolved.Role.Role == "" {
+			return spec.VMSpec{}, fmt.Errorf("node %q: resolved role is required", node.Name)
+		}
+		if resolved.Role.Role != roleNames[i] {
+			return spec.VMSpec{}, fmt.Errorf("node %q: resolved role %q does not match node role %q", node.Name, resolved.Role.Role, roleNames[i])
+		}
+	}
+	merged, err := catalog.MergeRoles(resolvedRoles)
+	if err != nil {
+		return spec.VMSpec{}, fmt.Errorf("node %q: %w", node.Name, err)
+	}
+	role := merged.Role
 
 	var packages []string
-	seenPackages := make(map[string]struct{}, len(resolved.Role.Packages))
-	for _, name := range resolved.Role.Packages {
+	seenPackages := make(map[string]struct{}, len(role.Packages))
+	for _, name := range role.Packages {
 		if _, exists := seenPackages[name]; exists {
 			continue
 		}
@@ -82,7 +103,7 @@ func EffectiveVMSpec(node topology.ExpandedNode, resolved catalog.ResolvedRole) 
 
 	var services []string
 	seenServices := make(map[string]struct{})
-	for _, action := range resolved.Role.Actions {
+	for _, action := range role.Actions {
 		if action.Do != "systemd_enable" {
 			continue
 		}
@@ -96,7 +117,7 @@ func EffectiveVMSpec(node topology.ExpandedNode, resolved catalog.ResolvedRole) 
 
 	allow := []spec.FirewallRule{{Port: 22, Proto: "tcp"}}
 	seenRules := map[[2]any]struct{}{[2]any{22, "tcp"}: struct{}{}}
-	for _, exposed := range resolved.Role.Expose {
+	for _, exposed := range role.Expose {
 		key := [2]any{exposed.Port, exposed.Proto}
 		if _, exists := seenRules[key]; exists {
 			continue
@@ -172,7 +193,7 @@ func topologyLimitsAreZero(limits policy.TopologyLimits) bool {
 
 type topologyNodePlan struct {
 	node         topology.ExpandedNode
-	role         catalog.ResolvedRole
+	roles        []catalog.ResolvedRole
 	spec         spec.VMSpec
 	nics         []render.NIC
 	seedISOPath  string
@@ -262,17 +283,15 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 	}
 	bootWaves := topology.BootOrder(expanded)
 
-	resolvedRoles := make([]catalog.ResolvedRole, len(expanded))
+	resolvedRoles := make([][]catalog.ResolvedRole, len(expanded))
+	var allResolvedRoles []catalog.ResolvedRole
 	for i, node := range expanded {
-		role, ok := cat.Get(node.Role)
-		if !ok {
-			return TopologyResult{}, fmt.Errorf("node %q: unknown role %q", node.Name, node.Role)
-		}
-		resolved, err := role.Resolve(node.Params)
+		resolved, err := topology.ResolveNodeRoles(node, cat)
 		if err != nil {
-			return TopologyResult{}, fmt.Errorf("node %q: resolve role %q: %w", node.Name, node.Role, err)
+			return TopologyResult{}, err
 		}
 		resolvedRoles[i] = resolved
+		allResolvedRoles = append(allResolvedRoles, resolved...)
 	}
 
 	if err := os.MkdirAll(resolvedBase.WorkDir, 0o700); err != nil {
@@ -288,6 +307,14 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		return TopologyResult{}, err
 	}
 	defer func() { _ = os.Remove(key.PrivateKeyPath) }()
+	secrets, err := GenerateSecrets(allResolvedRoles)
+	if err != nil {
+		return TopologyResult{}, fmt.Errorf("generate topology secrets: %w", err)
+	}
+	templates := opts.Templates
+	if templates == nil {
+		templates = render.TemplateFS()
+	}
 
 	var (
 		fleet      *runner.Fleet
@@ -333,12 +360,12 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 	plans := make(map[string]*topologyNodePlan, len(expanded))
 	usedHostPorts := make(map[string]struct{})
 	for i, node := range expanded {
-		role := resolvedRoles[i]
-		roleArtifacts, err := render.FromRole(role, render.TemplateFS())
+		roles := resolvedRoles[i]
+		roleArtifacts, err := buildNodeRoleArtifacts(node, roles, expanded, links, secrets, templates)
 		if err != nil {
-			return TopologyResult{}, fmt.Errorf("node %q: compile role %q artifacts: %w", node.Name, node.Role, err)
+			return TopologyResult{}, err
 		}
-		effectiveSpec, err := EffectiveVMSpec(node, role)
+		effectiveSpec, err := EffectiveVMSpec(node, roles...)
 		if err != nil {
 			return TopologyResult{}, err
 		}
@@ -384,7 +411,7 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		reserveForwardPorts(usedHostPorts, hostForwards)
 		plans[node.Name] = &topologyNodePlan{
 			node:         node,
-			role:         role,
+			roles:        roles,
 			spec:         effectiveSpec,
 			nics:         nics,
 			seedISOPath:  seedISOPath,
@@ -495,12 +522,16 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 		for _, nic := range plan.nics {
 			nicExpects = append(nicExpects, verify.NICExpect{Name: nic.Name, Address: nic.Address})
 		}
-		nodeInputs = append(nodeInputs, verify.NodeInput{
-			Name: node.Name,
-			Spec: plan.spec,
-			Role: plan.role,
-			NICs: nicExpects,
-		})
+		nodeInput := verify.NodeInput{
+			Name:  node.Name,
+			Spec:  plan.spec,
+			Roles: plan.roles,
+			NICs:  nicExpects,
+		}
+		if len(plan.roles) > 0 {
+			nodeInput.Role = plan.roles[0]
+		}
+		nodeInputs = append(nodeInputs, nodeInput)
 	}
 	checks, err := verify.VerifyTopology(ctx, nodeInputs, probers, links, append([]verify.Listener(nil), verify.DefaultBaseline...))
 	if err != nil {
@@ -708,11 +739,13 @@ func manifestCatalogEntries(nodes []topology.ExpandedNode, cat *catalog.Catalog)
 	seen := make(map[string]struct{}, len(nodes))
 	roleNames := make([]string, 0, len(nodes))
 	for _, node := range nodes {
-		if _, exists := seen[node.Role]; exists {
-			continue
+		for _, roleName := range node.RoleNames() {
+			if _, exists := seen[roleName]; exists {
+				continue
+			}
+			seen[roleName] = struct{}{}
+			roleNames = append(roleNames, roleName)
 		}
-		seen[node.Role] = struct{}{}
-		roleNames = append(roleNames, node.Role)
 	}
 	sort.Strings(roleNames)
 
@@ -747,6 +780,7 @@ func manifestCatalogEntries(nodes []topology.ExpandedNode, cat *catalog.Catalog)
 			Version: role.Version,
 			Tier:    role.Tier,
 			Sources: sources,
+			Secrets: role.SecretNames(),
 		})
 	}
 	return entries, nil

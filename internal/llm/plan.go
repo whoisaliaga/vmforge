@@ -150,7 +150,7 @@ func (c *Client) systemPrompt() string {
 
 const planSystemInstructions = `You plan declarative VM deployments for vmforge. The LLM never executes anything and must not return free-form scripts or commands.
 Choose exactly one function tool:
-- Call submit_topology when the request uses curated catalog roles, multiple nodes, replicated nodes, or an isolated virtual network. Roles MUST be names from the catalog summary below. Pass role parameters in params only as declared by the catalog; validation happens later.
+- Call submit_topology when the request uses curated catalog roles, multiple nodes, replicated nodes, or an isolated virtual network. Roles MUST be names from the catalog summary below. A node declares either role with optional params or a roles list of {name, params}; use roles when one node carries several roles. Pass role parameters in params only as declared by the catalog; validation happens later.
 - Call submit_vm_spec for one ordinary Ubuntu 24.04 server described by packages, services, users, and firewall rules. Use at least one user, leave ssh_keys empty unless the user supplied real public keys, and use a deny-by-default firewall.
 - A single-VM spec installs packages with their default configuration and cannot write configuration files. If the request needs anything beyond packages, services, users, and firewall ports (TLS certificates or HTTPS, virtual hosts, application code or repositories, custom service settings), no spec can satisfy it: call report_unsupported instead of submitting a spec that cannot pass verification.
 - Call report_unsupported when no catalog role or single-VM spec can satisfy the request. Provide a concrete reason and the closest existing catalog roles. NEVER invent a role, a package source, or a command.
@@ -202,23 +202,37 @@ func newPlanRequest(model, systemPrompt string, roles []string, prompt string, f
 
 func topologyJSONSchema(roles []string) map[string]any {
 	stringArray := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	roleParams := map[string]any{
+		"type":                 "object",
+		"additionalProperties": true,
+	}
+	roleList := map[string]any{
+		"type": "array",
+		"items": objectSchema(map[string]any{
+			"name":   map[string]any{"type": "string", "enum": roles},
+			"params": roleParams,
+		}, "name"),
+	}
+	nodeSchema := objectSchema(map[string]any{
+		"name":   map[string]any{"type": "string"},
+		"role":   map[string]any{"type": "string", "enum": roles},
+		"params": roleParams,
+		"roles":  roleList,
+		"count":  map[string]any{"type": "integer"},
+		"resources": objectSchema(map[string]any{
+			"cpus":      map[string]any{"type": "integer"},
+			"memory_mb": map[string]any{"type": "integer"},
+			"disk_gb":   map[string]any{"type": "integer"},
+		}, "cpus", "memory_mb", "disk_gb"),
+		"networks": stringArray,
+	}, "name", "resources")
+	nodeSchema["anyOf"] = []any{
+		map[string]any{"required": []string{"role"}},
+		map[string]any{"required": []string{"roles"}},
+	}
 	return objectSchema(map[string]any{
-		"name": map[string]any{"type": "string"},
-		"nodes": map[string]any{"type": "array", "items": objectSchema(map[string]any{
-			"name": map[string]any{"type": "string"},
-			"role": map[string]any{"type": "string", "enum": roles},
-			"params": map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-			},
-			"count": map[string]any{"type": "integer"},
-			"resources": objectSchema(map[string]any{
-				"cpus":      map[string]any{"type": "integer"},
-				"memory_mb": map[string]any{"type": "integer"},
-				"disk_gb":   map[string]any{"type": "integer"},
-			}, "cpus", "memory_mb", "disk_gb"),
-			"networks": stringArray,
-		}, "name", "role", "resources")},
+		"name":  map[string]any{"type": "string"},
+		"nodes": map[string]any{"type": "array", "items": nodeSchema},
 		"networks": map[string]any{"type": "array", "items": objectSchema(map[string]any{
 			"name": map[string]any{"type": "string"},
 			"kind": map[string]any{"type": "string", "enum": []string{"isolated"}},

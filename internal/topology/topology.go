@@ -34,11 +34,19 @@ type Topology struct {
 	Networks []Network `yaml:"networks" json:"networks"`
 }
 
-// Node requests one role, optionally replicated count times.
+// RoleRef is one role declared in a node's roles list.
+type RoleRef struct {
+	Name   string         `yaml:"name" json:"name"`
+	Params map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
+}
+
+// Node requests one or several roles, optionally replicated count times.
+// A node uses either the role+params shorthand or the roles list, never both.
 type Node struct {
 	Name      string         `yaml:"name" json:"name"`
-	Role      string         `yaml:"role" json:"role"`
+	Role      string         `yaml:"role" json:"role,omitempty"`
 	Params    map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
+	Roles     []RoleRef      `yaml:"roles,omitempty" json:"roles,omitempty"`
 	Count     int            `yaml:"count,omitempty" json:"count,omitempty"`
 	Resources Resources      `yaml:"resources" json:"resources"`
 	Networks  []string       `yaml:"networks,omitempty" json:"networks,omitempty"`
@@ -59,15 +67,43 @@ type Attachment struct {
 	MAC     string `yaml:"mac" json:"mac"`
 }
 
-// ExpandedNode is one concrete node produced from a Topology.
+// ExpandedNode is one concrete node produced from a Topology. Role and Params
+// keep the first role for compatibility with single-role consumers; Roles
+// carries every ordered role name and RoleParams its resolved parameters.
 type ExpandedNode struct {
-	Name      string         `yaml:"name" json:"name"`
-	Role      string         `yaml:"role" json:"role"`
-	Params    map[string]any `yaml:"params,omitempty" json:"params,omitempty"`
-	Resources Resources      `yaml:"resources" json:"resources"`
-	Networks  []Attachment   `yaml:"networks,omitempty" json:"networks,omitempty"`
-	Provides  []string       `yaml:"provides,omitempty" json:"provides,omitempty"`
-	Requires  []string       `yaml:"requires,omitempty" json:"requires,omitempty"`
+	Name       string                    `yaml:"name" json:"name"`
+	Role       string                    `yaml:"role" json:"role"`
+	Params     map[string]any            `yaml:"params,omitempty" json:"params,omitempty"`
+	Roles      []string                  `yaml:"roles,omitempty" json:"roles,omitempty"`
+	RoleParams map[string]map[string]any `yaml:"role_params,omitempty" json:"role_params,omitempty"`
+	Resources  Resources                 `yaml:"resources" json:"resources"`
+	Networks   []Attachment              `yaml:"networks,omitempty" json:"networks,omitempty"`
+	Provides   []string                  `yaml:"provides,omitempty" json:"provides,omitempty"`
+	Requires   []string                  `yaml:"requires,omitempty" json:"requires,omitempty"`
+}
+
+// RoleNames returns the ordered role names of an expanded node, falling back
+// to the compatibility Role field for manifests written before multi-role nodes.
+func (n ExpandedNode) RoleNames() []string {
+	if len(n.Roles) > 0 {
+		return append([]string(nil), n.Roles...)
+	}
+	if n.Role != "" {
+		return []string{n.Role}
+	}
+	return nil
+}
+
+// RoleParamsFor returns the resolved parameters of the named role.
+func (n ExpandedNode) RoleParamsFor(roleName string) map[string]any {
+	if params, ok := n.RoleParams[roleName]; ok {
+		return copyParams(params)
+	}
+	names := n.RoleNames()
+	if len(names) == 1 && names[0] == roleName {
+		return copyParams(n.Params)
+	}
+	return nil
 }
 
 // Link is one capability connection from a requiring node to a provider node.
@@ -195,14 +231,69 @@ func Validate(t Topology, c *catalog.Catalog) []spec.ValidationError {
 			add(prefix+".resources.disk_gb", "must be at least 2 GB")
 		}
 
-		role, ok := c.Get(node.Role)
-		if !ok {
-			add(prefix+".role", fmt.Sprintf("unknown role %q", node.Role))
-		} else {
-			roles[i] = role
-			roleOK[i] = true
-			if _, err := role.Resolve(node.Params); err != nil {
+		hasRole := node.Role != ""
+		hasRoles := len(node.Roles) > 0
+		var resolvedRoles []catalog.ResolvedRole
+		resolveOK := true
+		switch {
+		case hasRole && hasRoles:
+			add(prefix+".role", "must not be set together with roles")
+			resolveOK = false
+		case !hasRole && !hasRoles:
+			add(prefix+".role", "is required (set role or roles)")
+			resolveOK = false
+		case hasRole:
+			role, ok := c.Get(node.Role)
+			if !ok {
+				add(prefix+".role", fmt.Sprintf("unknown role %q", node.Role))
+				resolveOK = false
+			} else if resolved, err := role.Resolve(node.Params); err != nil {
 				appendResolveErrors(add, prefix, err)
+				resolveOK = false
+			} else {
+				resolvedRoles = append(resolvedRoles, resolved)
+			}
+		default:
+			seenRoles := make(map[string]int, len(node.Roles))
+			for j, ref := range node.Roles {
+				refPrefix := fmt.Sprintf("%s.roles[%d]", prefix, j)
+				if ref.Name == "" {
+					add(refPrefix+".name", "name is required")
+					resolveOK = false
+					continue
+				}
+				if previous, exists := seenRoles[ref.Name]; exists {
+					add(refPrefix+".name", fmt.Sprintf("must not be duplicated (also roles[%d])", previous))
+					resolveOK = false
+					continue
+				}
+				seenRoles[ref.Name] = j
+				role, ok := c.Get(ref.Name)
+				if !ok {
+					add(refPrefix+".name", fmt.Sprintf("unknown role %q", ref.Name))
+					resolveOK = false
+					continue
+				}
+				resolved, err := role.Resolve(ref.Params)
+				if err != nil {
+					appendResolveErrors(add, refPrefix, err)
+					resolveOK = false
+					continue
+				}
+				resolvedRoles = append(resolvedRoles, resolved)
+			}
+		}
+		if resolveOK && len(resolvedRoles) > 0 {
+			merged, err := catalog.MergeRoles(resolvedRoles)
+			if err != nil {
+				field := prefix + ".role"
+				if len(node.Roles) > 0 {
+					field = prefix + ".roles"
+				}
+				add(field, err.Error())
+			} else {
+				roles[i] = merged.Role
+				roleOK[i] = true
 			}
 		}
 	}
@@ -493,20 +584,34 @@ func Expand(t Topology, c *catalog.Catalog) ([]ExpandedNode, error) {
 	var expanded []ExpandedNode
 	attachmentIndex := 0
 	for _, node := range t.Nodes {
-		role, _ := c.Get(node.Role)
-		resolved, err := role.Resolve(node.Params)
+		resolvedRoles, err := resolveTopologyNodeRoles(node, c)
 		if err != nil {
 			return nil, fmt.Errorf("node %q: %w", node.Name, err)
+		}
+		merged, err := catalog.MergeRoles(resolvedRoles)
+		if err != nil {
+			return nil, fmt.Errorf("node %q: %w", node.Name, err)
+		}
+		roleNames := make([]string, len(resolvedRoles))
+		for i, resolved := range resolvedRoles {
+			roleNames[i] = resolved.Role.Role
 		}
 		count := effectiveCount(node.Count)
 		for _, name := range expandedNodeNames(node.Name, count) {
 			out := ExpandedNode{
 				Name:      name,
-				Role:      node.Role,
-				Params:    copyParams(resolved.Params),
+				Role:      roleNames[0],
+				Params:    copyParams(resolvedRoles[0].Params),
+				Roles:     append([]string(nil), roleNames...),
 				Resources: node.Resources,
-				Provides:  roleProvideNames(role.Provides),
-				Requires:  append([]string(nil), role.Requires...),
+				Provides:  roleProvideNames(merged.Role.Provides),
+				Requires:  append([]string(nil), merged.Role.Requires...),
+			}
+			if len(resolvedRoles) > 1 {
+				out.RoleParams = make(map[string]map[string]any, len(resolvedRoles))
+				for _, resolved := range resolvedRoles {
+					out.RoleParams[resolved.Role.Role] = copyParams(resolved.Params)
+				}
 			}
 			for _, networkName := range node.Networks {
 				state := networks[networkName]
@@ -530,6 +635,76 @@ func Expand(t Topology, c *catalog.Catalog) ([]ExpandedNode, error) {
 		}
 	}
 	return expanded, nil
+}
+
+func nodeRoleRefs(node Node) []RoleRef {
+	if len(node.Roles) > 0 {
+		refs := make([]RoleRef, len(node.Roles))
+		for i, ref := range node.Roles {
+			refs[i] = RoleRef{Name: ref.Name, Params: ref.Params}
+		}
+		return refs
+	}
+	if node.Role != "" {
+		return []RoleRef{{Name: node.Role, Params: node.Params}}
+	}
+	return nil
+}
+
+func resolveTopologyNodeRoles(node Node, c *catalog.Catalog) ([]catalog.ResolvedRole, error) {
+	refs := nodeRoleRefs(node)
+	if len(refs) == 0 {
+		return nil, fmt.Errorf("role is required (set role or roles)")
+	}
+	resolved := make([]catalog.ResolvedRole, 0, len(refs))
+	for _, ref := range refs {
+		role, ok := c.Get(ref.Name)
+		if !ok {
+			return nil, fmt.Errorf("unknown role %q", ref.Name)
+		}
+		item, err := role.Resolve(ref.Params)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, item)
+	}
+	return resolved, nil
+}
+
+// ResolveNodeRoles resolves every role of an expanded node in declaration order.
+func ResolveNodeRoles(node ExpandedNode, c *catalog.Catalog) ([]catalog.ResolvedRole, error) {
+	if c == nil {
+		return nil, fmt.Errorf("topology: catalog is required")
+	}
+	names := node.RoleNames()
+	if len(names) == 0 {
+		return nil, fmt.Errorf("topology: node %q has no roles", node.Name)
+	}
+	resolved := make([]catalog.ResolvedRole, 0, len(names))
+	for _, name := range names {
+		role, ok := c.Get(name)
+		if !ok {
+			return nil, fmt.Errorf("topology: node %q has unknown role %q", node.Name, name)
+		}
+		item, err := role.Resolve(node.RoleParamsFor(name))
+		if err != nil {
+			return nil, fmt.Errorf("topology: node %q role %q: %w", node.Name, name, err)
+		}
+		resolved = append(resolved, item)
+	}
+	return resolved, nil
+}
+
+func mergedRoleForNode(node ExpandedNode, c *catalog.Catalog) (catalog.ResolvedRole, error) {
+	resolved, err := ResolveNodeRoles(node, c)
+	if err != nil {
+		return catalog.ResolvedRole{}, err
+	}
+	merged, err := catalog.MergeRoles(resolved)
+	if err != nil {
+		return catalog.ResolvedRole{}, fmt.Errorf("topology: node %q: %w", node.Name, err)
+	}
+	return merged, nil
 }
 
 func copyParams(params map[string]any) map[string]any {
@@ -620,13 +795,17 @@ func Links(nodes []ExpandedNode, c *catalog.Catalog) ([]Link, error) {
 	if c == nil {
 		return nil, fmt.Errorf("topology: catalog is required")
 	}
+	merged := make([]catalog.ResolvedRole, len(nodes))
+	for i, node := range nodes {
+		item, err := mergedRoleForNode(node, c)
+		if err != nil {
+			return nil, err
+		}
+		merged[i] = item
+	}
 	links := make([]Link, 0)
 	for i, requirer := range nodes {
-		requirerRole, ok := c.Get(requirer.Role)
-		if !ok {
-			return nil, fmt.Errorf("topology: node %q has unknown role %q", requirer.Name, requirer.Role)
-		}
-		capabilities := append([]string(nil), requirerRole.Requires...)
+		capabilities := append([]string(nil), merged[i].Role.Requires...)
 		sort.Strings(capabilities)
 		seenCapability := make(map[string]struct{}, len(capabilities))
 		for _, capability := range capabilities {
@@ -638,17 +817,13 @@ func Links(nodes []ExpandedNode, c *catalog.Catalog) ([]Link, error) {
 				if i == j {
 					continue
 				}
-				providerRole, ok := c.Get(provider.Role)
-				if !ok {
-					return nil, fmt.Errorf("topology: node %q has unknown role %q", provider.Name, provider.Role)
-				}
-				provided, ok := roleProvide(providerRole, capability)
+				provided, ok := roleProvide(merged[j].Role, capability)
 				if !ok {
 					continue
 				}
-				exposed, ok := roleExpose(providerRole, provided.Via)
+				exposed, ok := roleExpose(merged[j].Role, provided.Via)
 				if !ok {
-					return nil, fmt.Errorf("topology: node %q role %q provides %q via unknown expose %q", provider.Name, provider.Role, capability, provided.Via)
+					return nil, fmt.Errorf("topology: node %q role %q provides %q via unknown expose %q", provider.Name, merged[j].Role.Role, capability, provided.Via)
 				}
 				toIP, ok := sharedIP(requirer, provider)
 				if !ok {

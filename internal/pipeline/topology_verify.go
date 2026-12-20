@@ -109,15 +109,11 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		baseline = verify.DefaultBaseline
 	}
 
-	resolvedRoles := make([]catalog.ResolvedRole, len(expanded))
+	resolvedRoles := make([][]catalog.ResolvedRole, len(expanded))
 	for i, node := range expanded {
-		role, ok := cat.Get(node.Role)
-		if !ok {
-			return nil, fmt.Errorf("node %q: unknown role %q", node.Name, node.Role)
-		}
-		resolved, resolveErr := role.Resolve(node.Params)
+		resolved, resolveErr := topology.ResolveNodeRoles(node, cat)
 		if resolveErr != nil {
-			return nil, fmt.Errorf("node %q: resolve role %q: %w", node.Name, node.Role, resolveErr)
+			return nil, resolveErr
 		}
 		resolvedRoles[i] = resolved
 	}
@@ -180,8 +176,8 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 	plans := make(map[string]*topologyNodePlan, len(expanded))
 	usedHostPorts := make(map[string]struct{})
 	for i, node := range expanded {
-		role := resolvedRoles[i]
-		effectiveSpec, specErr := EffectiveVMSpec(node, role)
+		roles := resolvedRoles[i]
+		effectiveSpec, specErr := EffectiveVMSpec(node, roles...)
 		if specErr != nil {
 			return nil, specErr
 		}
@@ -193,12 +189,7 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		if idErr != nil {
 			return nil, idErr
 		}
-		seed, renderErr := render.Render(effectiveSpec, render.Options{
-			BuildPublicKey: key.PublicKey,
-			InstanceID:     instanceID,
-			ExtraNICs:      nics,
-			AccessOnly:     true,
-		})
+		seed, renderErr := render.Render(effectiveSpec, verifySeedOptions(key, instanceID, nics))
 		if renderErr != nil {
 			return nil, fmt.Errorf("node %q: render verification seed: %w", node.Name, renderErr)
 		}
@@ -222,7 +213,7 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		reserveForwardPorts(usedHostPorts, hostForwards)
 		plans[node.Name] = &topologyNodePlan{
 			node:         node,
-			role:         role,
+			roles:        roles,
 			spec:         effectiveSpec,
 			nics:         nics,
 			seedISOPath:  seedISOPath,
@@ -330,12 +321,16 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		for _, nic := range plan.nics {
 			nicExpects = append(nicExpects, verify.NICExpect{Name: nic.Name, Address: nic.Address})
 		}
-		nodeInputs = append(nodeInputs, verify.NodeInput{
-			Name: node.Name,
-			Spec: plan.spec,
-			Role: plan.role,
-			NICs: nicExpects,
-		})
+		nodeInput := verify.NodeInput{
+			Name:  node.Name,
+			Spec:  plan.spec,
+			Roles: plan.roles,
+			NICs:  nicExpects,
+		}
+		if len(plan.roles) > 0 {
+			nodeInput.Role = plan.roles[0]
+		}
+		nodeInputs = append(nodeInputs, nodeInput)
 	}
 	checks, err = verify.VerifyTopology(ctx, nodeInputs, probers, links, append([]verify.Listener(nil), baseline...))
 	if err != nil {
@@ -348,6 +343,17 @@ func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest,
 		return nil, fmt.Errorf("close topology verification %q switches: %w", top.Name, err)
 	}
 	return checks, nil
+}
+
+// verifySeedOptions returns the access-only render options used by offline
+// verification. It never compiles role templates and needs no secret values.
+func verifySeedOptions(key BuildKey, instanceID string, nics []render.NIC) render.Options {
+	return render.Options{
+		BuildPublicKey: key.PublicKey,
+		InstanceID:     instanceID,
+		ExtraNICs:      nics,
+		AccessOnly:     true,
+	}
 }
 
 func verifyCatalogUnchanged(stored, current []manifest.CatalogEntry) error {
@@ -374,10 +380,25 @@ func verifyCatalogUnchanged(stored, current []manifest.CatalogEntry) error {
 		if err := verifySourcesUnchanged(entry.Role, previous.Sources, entry.Sources); err != nil {
 			return err
 		}
+		if err := verifyDeclaredSecretsUnchanged(entry.Role, previous.Secrets, entry.Secrets); err != nil {
+			return err
+		}
 	}
 	for role := range storedByRole {
 		if _, exists := currentRoles[role]; !exists {
 			return fmt.Errorf("role %q in manifest is no longer deployed by the stored topology", role)
+		}
+	}
+	return nil
+}
+
+func verifyDeclaredSecretsUnchanged(role string, stored, current []string) error {
+	if len(stored) != len(current) {
+		return fmt.Errorf("role %q declared secret count changed: manifest has %d, catalog has %d", role, len(stored), len(current))
+	}
+	for i := range stored {
+		if stored[i] != current[i] {
+			return fmt.Errorf("role %q declared secret %d changed: manifest has %q, catalog has %q", role, i, stored[i], current[i])
 		}
 	}
 	return nil

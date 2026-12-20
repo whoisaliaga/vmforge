@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -28,6 +29,7 @@ const (
 
 var (
 	roleNamePattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
+	secretNamePattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,40}[a-z0-9])?$`)
 	packagePattern     = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
 	destPattern        = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
 	unitPattern        = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
@@ -77,6 +79,14 @@ type Role struct {
 	Provides []Provide        `yaml:"provides,omitempty" json:"provides,omitempty"`
 	Requires []string         `yaml:"requires,omitempty" json:"requires,omitempty"`
 	Checks   []Check          `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Secrets  []Secret         `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+}
+
+// Secret declares one build-time generated secret. The value is generated once
+// per topology build and never stored in the manifest.
+type Secret struct {
+	Name  string `yaml:"name" json:"name"`
+	Bytes int    `yaml:"bytes" json:"bytes"`
 }
 
 // Param declares one typed role parameter.
@@ -145,6 +155,174 @@ type Check struct {
 type ResolvedRole struct {
 	Role   Role
 	Params map[string]any
+}
+
+// SecretNames returns the declared secret names in declaration order.
+func (r Role) SecretNames() []string {
+	if len(r.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, len(r.Secrets))
+	for i, secret := range r.Secrets {
+		names[i] = secret.Name
+	}
+	return names
+}
+
+// MergeRoles resolves several roles of one node into a single merged view.
+// Packages are deduplicated in role order, actions and checks are concatenated
+// in role order, and expose/provides/requires/secrets are unioned. Conflicts
+// between distinct roles are hard errors.
+func MergeRoles(resolved []ResolvedRole) (ResolvedRole, error) {
+	if len(resolved) == 0 {
+		return ResolvedRole{}, fmt.Errorf("at least one resolved role is required")
+	}
+	merged := ResolvedRole{
+		Role: Role{
+			Role:    resolved[0].Role.Role,
+			Version: resolved[0].Role.Version,
+			Tier:    resolved[0].Role.Tier,
+			Summary: resolved[0].Role.Summary,
+		},
+	}
+	packageSeen := make(map[string]struct{})
+	sourceSeen := make(map[string]struct{})
+	destOwner := make(map[string]string)
+	unitAction := make(map[string]struct {
+		role   string
+		action Action
+	})
+	exposePortOwner := make(map[string]struct {
+		name string
+		role string
+	})
+	exposeNameOwner := make(map[string]struct {
+		port  int
+		proto string
+		role  string
+	})
+	provideOwner := make(map[string]string)
+	requireSeen := make(map[string]struct{})
+	secretSeen := make(map[string]struct {
+		bytes int
+		role  string
+	})
+
+	for roleIndex, item := range resolved {
+		roleName := item.Role.Role
+		_ = roleIndex
+		for _, name := range item.Role.Packages {
+			if _, exists := packageSeen[name]; exists {
+				continue
+			}
+			packageSeen[name] = struct{}{}
+			merged.Role.Packages = append(merged.Role.Packages, name)
+		}
+		for _, source := range item.Role.Sources {
+			if _, exists := sourceSeen[source.ID]; exists {
+				continue
+			}
+			sourceSeen[source.ID] = struct{}{}
+			merged.Role.Sources = append(merged.Role.Sources, source)
+		}
+		for _, action := range item.Role.Actions {
+			paths := actionPaths(action)
+			for _, path := range paths {
+				if owner, exists := destOwner[path]; exists && owner != roleName {
+					return ResolvedRole{}, fmt.Errorf("roles %q and %q both write %q", owner, roleName, path)
+				}
+				destOwner[path] = roleName
+			}
+			if action.Do == "systemd_enable" {
+				if previous, exists := unitAction[action.Unit]; exists {
+					if previous.role != roleName && !reflect.DeepEqual(previous.action, action) {
+						return ResolvedRole{}, fmt.Errorf("roles %q and %q enable unit %q with different config", previous.role, roleName, action.Unit)
+					}
+				} else {
+					unitAction[action.Unit] = struct {
+						role   string
+						action Action
+					}{role: roleName, action: action}
+				}
+			}
+			merged.Role.Actions = append(merged.Role.Actions, action)
+		}
+		for _, exposed := range item.Role.Expose {
+			portKey := fmt.Sprintf("%s/%d", exposed.Proto, exposed.Port)
+			if previous, exists := exposePortOwner[portKey]; exists {
+				if previous.name != exposed.Name && previous.role != roleName {
+					return ResolvedRole{}, fmt.Errorf("roles %q and %q expose %s with different names %q and %q", previous.role, roleName, portKey, previous.name, exposed.Name)
+				}
+				if previous.name == exposed.Name {
+					continue
+				}
+			} else {
+				exposePortOwner[portKey] = struct {
+					name string
+					role string
+				}{name: exposed.Name, role: roleName}
+			}
+			if previous, exists := exposeNameOwner[exposed.Name]; exists && (previous.port != exposed.Port || previous.proto != exposed.Proto) && previous.role != roleName {
+				return ResolvedRole{}, fmt.Errorf("roles %q and %q expose name %q with different ports", previous.role, roleName, exposed.Name)
+			}
+			exposeNameOwner[exposed.Name] = struct {
+				port  int
+				proto string
+				role  string
+			}{port: exposed.Port, proto: exposed.Proto, role: roleName}
+			merged.Role.Expose = append(merged.Role.Expose, exposed)
+		}
+		for _, provided := range item.Role.Provides {
+			if owner, exists := provideOwner[provided.Name]; exists && owner != roleName {
+				return ResolvedRole{}, fmt.Errorf("roles %q and %q both provide capability %q", owner, roleName, provided.Name)
+			}
+			provideOwner[provided.Name] = roleName
+			merged.Role.Provides = append(merged.Role.Provides, provided)
+		}
+		for _, capability := range item.Role.Requires {
+			if _, exists := requireSeen[capability]; exists {
+				continue
+			}
+			requireSeen[capability] = struct{}{}
+			merged.Role.Requires = append(merged.Role.Requires, capability)
+		}
+		for _, check := range item.Role.Checks {
+			merged.Role.Checks = append(merged.Role.Checks, check)
+		}
+		for _, secret := range item.Role.Secrets {
+			if previous, exists := secretSeen[secret.Name]; exists {
+				if previous.bytes != secret.Bytes {
+					return ResolvedRole{}, fmt.Errorf("roles %q and %q declare secret %q with different byte lengths %d and %d", previous.role, roleName, secret.Name, previous.bytes, secret.Bytes)
+				}
+				continue
+			}
+			secretSeen[secret.Name] = struct {
+				bytes int
+				role  string
+			}{bytes: secret.Bytes, role: roleName}
+			merged.Role.Secrets = append(merged.Role.Secrets, secret)
+		}
+	}
+	return merged, nil
+}
+
+func actionPaths(action Action) []string {
+	switch action.Do {
+	case "selfsigned_cert":
+		var paths []string
+		if action.Cert != "" {
+			paths = append(paths, action.Cert)
+		}
+		if action.Key != "" {
+			paths = append(paths, action.Key)
+		}
+		return paths
+	default:
+		if action.Dest == "" {
+			return nil
+		}
+		return []string{action.Dest}
+	}
 }
 
 // LoadOptions configures catalog loading.
@@ -640,6 +818,24 @@ func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError
 
 	for i, check := range role.Checks {
 		validateCheck(fmt.Sprintf("checks[%d]", i), check, add)
+	}
+
+	secretNames := make(map[string]struct{}, len(role.Secrets))
+	for i, secret := range role.Secrets {
+		prefix := fmt.Sprintf("secrets[%d]", i)
+		if !secretNamePattern.MatchString(secret.Name) {
+			add(prefix+".name", "must match ^[a-z0-9]([a-z0-9_-]{0,40}[a-z0-9])?$")
+		}
+		if secret.Name != "" {
+			if _, exists := secretNames[secret.Name]; exists {
+				add(prefix+".name", "must not be duplicated")
+			} else {
+				secretNames[secret.Name] = struct{}{}
+			}
+		}
+		if secret.Bytes < 16 || secret.Bytes > 64 {
+			add(prefix+".bytes", "must be between 16 and 64")
+		}
 	}
 
 	return errs

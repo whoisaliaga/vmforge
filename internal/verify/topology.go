@@ -32,13 +32,25 @@ type NICExpect struct {
 }
 
 // NodeInput is one expanded node presented to topology verification. Spec is
-// the node's effective VMSpec and Role is its resolved role; Role may be the
-// zero value for a role-less node.
+// the node's effective VMSpec, Roles are its resolved roles in declaration
+// order, and Role keeps a single-role compatibility field; both may be zero for
+// a role-less node.
 type NodeInput struct {
-	Name string
-	Spec spec.VMSpec
-	Role catalog.ResolvedRole
-	NICs []NICExpect
+	Name  string
+	Spec  spec.VMSpec
+	Role  catalog.ResolvedRole
+	Roles []catalog.ResolvedRole
+	NICs  []NICExpect
+}
+
+func (n NodeInput) resolvedRoles() []catalog.ResolvedRole {
+	if len(n.Roles) > 0 {
+		return n.Roles
+	}
+	if n.Role.Role.Role != "" {
+		return []catalog.ResolvedRole{n.Role}
+	}
+	return nil
 }
 
 // EvaluateTopology observes every node with its own Prober and evaluates the
@@ -62,8 +74,11 @@ func EvaluateTopology(ctx context.Context, nodes []NodeInput, probers map[string
 		}
 		checks = append(checks, nodeChecks...)
 
-		if node.Role.Role.Role != "" {
-			roleChecks, err := evaluateRoleChecks(ctx, node, obs, prober)
+		for _, role := range node.resolvedRoles() {
+			if role.Role.Role == "" {
+				continue
+			}
+			roleChecks, err := evaluateRoleChecks(ctx, node, role, obs, prober)
 			if err != nil {
 				return nil, err
 			}
@@ -95,13 +110,15 @@ func validateTopologyInput(nodes []NodeInput, probers map[string]Prober, links [
 		if err := validateNodeNICs(node); err != nil {
 			return err
 		}
-		role := node.Role.Role
-		if role.Role == "" {
-			continue
-		}
-		for i, check := range role.Checks {
-			if err := validateRoleCheck(node.Name, role.Role, i, check); err != nil {
-				return err
+		for _, resolved := range node.resolvedRoles() {
+			role := resolved.Role
+			if role.Role == "" {
+				continue
+			}
+			for i, check := range role.Checks {
+				if err := validateRoleCheck(node.Name, role.Role, i, check); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -231,8 +248,8 @@ func validateLink(index int, link topology.Link, probers map[string]Prober) erro
 	return nil
 }
 
-func evaluateRoleChecks(ctx context.Context, node NodeInput, obs Observed, prober Prober) ([]Check, error) {
-	role := node.Role.Role
+func evaluateRoleChecks(ctx context.Context, node NodeInput, resolved catalog.ResolvedRole, obs Observed, prober Prober) ([]Check, error) {
+	role := resolved.Role
 	prefix := node.Name + "/role." + role.Role + "."
 	checks := make([]Check, 0, len(role.Checks))
 	for _, check := range role.Checks {

@@ -13,6 +13,7 @@ import (
 	"text/template"
 
 	"github.com/judainho/vmforge/internal/catalog"
+	"github.com/judainho/vmforge/internal/topology"
 )
 
 //go:embed vmforge-actions.py
@@ -335,8 +336,17 @@ type RoleArtifacts struct {
 
 // FromRole compiles a resolved role into packages, typed runtime actions, and
 // fixed template files. Template parameters are passed only as data to
-// text/template; they never reach actions or command lines.
-func FromRole(resolved catalog.ResolvedRole, templates fs.FS) (RoleArtifacts, error) {
+// text/template; they never reach actions or command lines. An optional
+// TemplateContext supplies the node, peer, provider, and secret data; without
+// one only the resolved role parameters are available.
+func FromRole(resolved catalog.ResolvedRole, templates fs.FS, contexts ...topology.TemplateContext) (RoleArtifacts, error) {
+	if len(contexts) > 1 {
+		return RoleArtifacts{}, fmt.Errorf("role %q: at most one template context is allowed", resolved.Role.Role)
+	}
+	context := defaultTemplateContext(resolved)
+	if len(contexts) == 1 {
+		context = contexts[0]
+	}
 	artifacts := RoleArtifacts{
 		Packages: append([]string(nil), resolved.Role.Packages...),
 	}
@@ -420,7 +430,7 @@ func FromRole(resolved catalog.ResolvedRole, templates fs.FS) (RoleArtifacts, er
 			if err := validateActionPath(action.Dest); err != nil {
 				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
 			}
-			content, err := renderRoleTemplate(templates, action.Template, resolved.Params)
+			content, err := renderRoleTemplate(templates, resolved.Role.Role, action.Template, context)
 			if err != nil {
 				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
 			}
@@ -440,18 +450,46 @@ func FromRole(resolved catalog.ResolvedRole, templates fs.FS) (RoleArtifacts, er
 	return artifacts, nil
 }
 
-func renderRoleTemplate(templates fs.FS, templateID string, params map[string]any) ([]byte, error) {
+func defaultTemplateContext(resolved catalog.ResolvedRole) topology.TemplateContext {
+	params := make(map[string]any, len(resolved.Params))
+	for name, value := range resolved.Params {
+		params[name] = value
+	}
+	return topology.TemplateContext{
+		Params:    params,
+		Self:      topology.TemplateSelf{IPs: map[string]string{}},
+		Providers: map[string][]topology.TemplateProvider{},
+		Secrets:   map[string]string{},
+	}
+}
+
+func renderRoleTemplate(templates fs.FS, roleName, templateID string, context topology.TemplateContext) ([]byte, error) {
 	source, err := fs.ReadFile(templates, templateID)
 	if err != nil {
-		return nil, fmt.Errorf("read template %q: %w", templateID, err)
+		return nil, fmt.Errorf("role %q template %q: read template: %w", roleName, templateID, err)
 	}
 	parsed, err := template.New(templateID).Option("missingkey=error").Parse(string(source))
 	if err != nil {
-		return nil, fmt.Errorf("parse template %q: %w", templateID, err)
+		return nil, fmt.Errorf("role %q template %q: parse template: %w", roleName, templateID, err)
+	}
+	data := map[string]any{
+		"Params":    context.Params,
+		"Self":      context.Self,
+		"Peers":     context.Peers,
+		"Providers": context.Providers,
+		"Secrets":   context.Secrets,
+	}
+	for name, value := range context.Params {
+		if _, reserved := data[name]; reserved {
+			continue
+		}
+		// Compatibility alias: role templates written before the context
+		// struct read role parameters directly at the top level.
+		data[name] = value
 	}
 	var output bytes.Buffer
-	if err := parsed.Execute(&output, params); err != nil {
-		return nil, fmt.Errorf("render template %q: %w", templateID, err)
+	if err := parsed.Execute(&output, data); err != nil {
+		return nil, fmt.Errorf("role %q template %q: render template: %w", roleName, templateID, err)
 	}
 	return output.Bytes(), nil
 }

@@ -65,6 +65,7 @@ func sampleTopologyManifest() manifest.TopologyManifest {
 				URL:    "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
 				SHA256: strings.Repeat("a", 64),
 			}},
+			Secrets: []string{"shared_token"},
 		}},
 		Network: manifest.NetworkSummary{Backend: "l2-repeater"},
 		Nodes: []manifest.TopologyNodeManifest{{
@@ -126,7 +127,7 @@ func TestSaveLoadTopologyRoundTrip(t *testing.T) {
 	for _, key := range []string{
 		`"prompt"`, `"model"`, `"usage"`, `"tokens_in"`, `"cost_usd"`,
 		`"topology"`, `"nodes"`, `"networks"`, `"spec"`, `"expanded"`, `"links"`,
-		`"catalog"`, `"role"`, `"version"`, `"tier"`, `"sources"`, `"sha256"`,
+		`"catalog"`, `"role"`, `"version"`, `"tier"`, `"sources"`, `"sha256"`, `"secrets"`, `"shared_token"`,
 		`"network"`, `"backend"`, `"l2-repeater"`,
 		`"image"`, `"image_sha256"`, `"base"`, `"packages"`, `"actions_marker"`, `"checks"`,
 		`"cross_node_checks"`, `"retries"`, `"verified"`, `"timings"`, `"total"`, `"build"`, `"boot"`, `"verify"`,

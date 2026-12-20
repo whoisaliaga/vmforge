@@ -41,12 +41,14 @@ type CatalogSource struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// CatalogEntry records a deployed role, its version, tier, and pinned sources.
+// CatalogEntry records a deployed role, its version, tier, pinned sources,
+// and declared secret names. Secret values are never recorded.
 type CatalogEntry struct {
 	Role    string          `json:"role"`
 	Version int             `json:"version"`
 	Tier    string          `json:"tier"`
 	Sources []CatalogSource `json:"sources"`
+	Secrets []string        `json:"secrets,omitempty"`
 }
 
 // NetworkSummary records the topology network backend.
