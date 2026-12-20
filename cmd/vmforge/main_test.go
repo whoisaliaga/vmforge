@@ -238,6 +238,10 @@ func TestPrintBuildSummaryPreservesBuildFromOutput(t *testing.T) {
 			{ID: "passed.check", Passed: true},
 			{ID: "svc.nginx.service", Expected: "active", Observed: "inactive", Passed: false},
 		},
+		AsBuiltChecks: []verify.Check{
+			{ID: "passed.asbuilt", Passed: true},
+			{ID: "pkg.nginx", Expected: "install ok installed", Observed: "not installed", Passed: false},
+		},
 	}
 	var output bytes.Buffer
 	printBuildSummary(&output, result)
@@ -247,7 +251,11 @@ func TestPrintBuildSummaryPreservesBuildFromOutput(t *testing.T) {
 		"failed: svc.nginx.service\n" +
 		"  expected: active\n" +
 		"  observed: inactive\n" +
-		"checks: 1 passed, 1 failed\n"
+		"checks: 1 passed, 1 failed\n" +
+		"failed as-built: pkg.nginx\n" +
+		"  expected: install ok installed\n" +
+		"  observed: not installed\n" +
+		"as-built: 1 passed, 1 failed\n"
 	if output.String() != want {
 		t.Errorf("printBuildSummary() = %q, want %q", output.String(), want)
 	}

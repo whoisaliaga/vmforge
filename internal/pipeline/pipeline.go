@@ -25,7 +25,9 @@ type Result struct {
 	ImagePath               string
 	ManifestPath            string
 	Checks                  []verify.Check
+	AsBuiltChecks           []verify.Check
 	Verified                bool
+	AsBuiltVerified         bool
 	Attempts                int
 	PolicyViolationsBlocked int
 	TokensIn                int64
@@ -122,8 +124,18 @@ func RunBuild(ctx context.Context, input spec.VMSpec, opts Options) (result Resu
 	if err != nil {
 		return Result{}, err
 	}
+
+	// Boot the flattened delivered image as built, with an access-only seed and
+	// a fresh key, so the verdict covers what the recipient will actually run.
+	asBuiltStart := time.Now()
+	asBuiltChecks, err := verifyImageAsBuilt(ctx, input, imagePath, resolved)
+	asBuiltDuration := time.Since(asBuiltStart)
+	if err != nil {
+		return Result{}, fmt.Errorf("as-built verification: %w", err)
+	}
+	verified, asBuiltVerified := verdictFromChecks(checks, asBuiltChecks)
+
 	base := build.Catalog[input.Base]
-	verified := allChecksPassed(checks)
 	record := manifest.Manifest{
 		Version: manifest.CurrentVersion,
 		Spec:    input,
@@ -136,29 +148,34 @@ func RunBuild(ctx context.Context, input spec.VMSpec, opts Options) (result Resu
 		ImageSHA256:         imageSHA256,
 		Packages:            packages,
 		Checks:              checks,
+		AsBuiltChecks:       asBuiltChecks,
 		Retries:             0,
 		Verified:            verified,
+		AsBuiltVerified:     asBuiltVerified,
 		BuildKeyFingerprint: key.Fingerprint,
 		InstanceID:          instanceID,
 		Baseline:            append([]verify.Listener(nil), verify.DefaultBaseline...),
 		CreatedAt:           time.Now().UTC(),
 	}
 	record.Timings = manifest.Timings{
-		Total:  time.Since(totalStart),
-		Build:  buildDuration,
-		Boot:   bootDuration,
-		Verify: verifyDuration,
+		Total:   time.Since(totalStart),
+		Build:   buildDuration,
+		Boot:    bootDuration,
+		Verify:  verifyDuration,
+		AsBuilt: asBuiltDuration,
 	}
 	manifestPath := manifest.PathForImage(imagePath)
 	if err := manifest.Save(manifestPath, record); err != nil {
 		return Result{}, err
 	}
 	return Result{
-		ImagePath:    imagePath,
-		ManifestPath: manifestPath,
-		Checks:       checks,
-		Verified:     verified,
-		Manifest:     record,
+		ImagePath:       imagePath,
+		ManifestPath:    manifestPath,
+		Checks:          checks,
+		AsBuiltChecks:   asBuiltChecks,
+		Verified:        verified,
+		AsBuiltVerified: asBuiltVerified,
+		Manifest:        record,
 	}, nil
 }
 
@@ -176,7 +193,24 @@ func RunVerify(ctx context.Context, imagePath string, opts Options) (checks []ve
 		return nil, err
 	}
 	defer cleanup()
-	key, err := generateBuildKey(resolved.WorkDir)
+	return verifyImageAsBuilt(ctx, record.Spec, imagePath, resolved)
+}
+
+// verifyImageAsBuilt observes an image as it was delivered: a fresh overlay
+// with an access-only seed, a fresh build key and instance ID, readiness
+// including the actions marker, the normal behavioral checks, and guaranteed
+// VM stop and work-directory cleanup. It never reinstalls packages or
+// re-applies the firewall, so anything not persisted in the image fails.
+func verifyImageAsBuilt(ctx context.Context, input spec.VMSpec, imagePath string, resolved Options) (checks []verify.Check, returnErr error) {
+	if err := os.MkdirAll(resolved.WorkDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create verification work directory: %w", err)
+	}
+	workDir, err := os.MkdirTemp(resolved.WorkDir, "verify-")
+	if err != nil {
+		return nil, fmt.Errorf("create verification work directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+	key, err := generateBuildKey(workDir)
 	if err != nil {
 		return nil, err
 	}
@@ -185,14 +219,12 @@ func RunVerify(ctx context.Context, imagePath string, opts Options) (checks []ve
 	if err != nil {
 		return nil, err
 	}
-	extraForwards, hostForwards, err := computeHostForwards(record.Spec)
+	extraForwards, hostForwards, err := computeHostForwards(input)
 	if err != nil {
 		return nil, err
 	}
 
-	// Observe the image as it was delivered: re-applying packages or the firewall
-	// here would mask anything that was not persisted when the image was built.
-	seed, err := render.Render(record.Spec, render.Options{
+	seed, err := render.Render(input, render.Options{
 		AccessOnly:     true,
 		BuildPublicKey: key.PublicKey,
 		InstanceID:     instanceID,
@@ -200,16 +232,16 @@ func RunVerify(ctx context.Context, imagePath string, opts Options) (checks []ve
 	if err != nil {
 		return nil, fmt.Errorf("render verification seed: %w", err)
 	}
-	seedISOPath := filepath.Join(resolved.WorkDir, "seed.iso")
+	seedISOPath := filepath.Join(workDir, "seed.iso")
 	if err := build.WriteSeedISO(seedISOPath, seed); err != nil {
 		return nil, err
 	}
-	overlayPath := filepath.Join(resolved.WorkDir, "overlay.qcow2")
+	overlayPath := filepath.Join(workDir, "overlay.qcow2")
 	if err := build.CreateOverlay(imagePath, overlayPath); err != nil {
 		return nil, err
 	}
 
-	vm, err := runner.Start(ctx, runnerOptions(record.Spec, overlayPath, seedISOPath, resolved.WorkDir, key.PrivateKeyPath, extraForwards))
+	vm, err := runner.Start(ctx, runnerOptions(input, overlayPath, seedISOPath, workDir, key.PrivateKeyPath, extraForwards))
 	if err != nil {
 		return nil, fmt.Errorf("start verification VM: %w", err)
 	}
@@ -225,7 +257,7 @@ func RunVerify(ctx context.Context, imagePath string, opts Options) (checks []ve
 	if err != nil {
 		return nil, fmt.Errorf("create VM prober: %w", err)
 	}
-	checks, err = verify.Verify(ctx, record.Spec, prober)
+	checks, err = verify.Verify(ctx, input, prober)
 	if err != nil {
 		return nil, fmt.Errorf("verify image: %w", err)
 	}
@@ -314,4 +346,12 @@ func allChecksPassed(checks []verify.Check) bool {
 		}
 	}
 	return true
+}
+
+// verdictFromChecks combines the live-VM checks with the as-built checks of the
+// flattened delivered image. A build is verified only when both pass.
+func verdictFromChecks(liveChecks, asBuiltChecks []verify.Check) (verified, asBuiltVerified bool) {
+	asBuiltVerified = allChecksPassed(asBuiltChecks)
+	verified = allChecksPassed(liveChecks) && asBuiltVerified
+	return verified, asBuiltVerified
 }

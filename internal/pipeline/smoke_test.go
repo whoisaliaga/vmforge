@@ -56,9 +56,19 @@ func TestSmokeRealVM(t *testing.T) {
 		t.Fatalf("RunBuild() error = %v", err)
 	}
 	assertSmokeChecksPassed(t, "build", result.Checks)
+	if len(result.AsBuiltChecks) == 0 {
+		t.Fatal("RunBuild() AsBuiltChecks is empty, want as-built checks")
+	}
+	assertSmokeChecksPassed(t, "as-built", result.AsBuiltChecks)
+	if !result.AsBuiltVerified {
+		t.Error("RunBuild() AsBuiltVerified = false, want true")
+	}
 	if !result.Verified {
 		t.Fatal("RunBuild() Verified = false, want true")
 	}
+	t.Logf("RunBuild() timings: total %s, build %s, boot %s, verify %s, as-built %s",
+		result.Manifest.Timings.Total, result.Manifest.Timings.Build, result.Manifest.Timings.Boot,
+		result.Manifest.Timings.Verify, result.Manifest.Timings.AsBuilt)
 
 	for _, artifact := range []struct {
 		name string
@@ -82,6 +92,12 @@ func TestSmokeRealVM(t *testing.T) {
 	if !stored.Verified {
 		t.Error("stored manifest Verified = false, want true")
 	}
+	if !stored.AsBuiltVerified {
+		t.Error("stored manifest AsBuiltVerified = false, want true")
+	}
+	if len(stored.AsBuiltChecks) == 0 {
+		t.Error("stored manifest AsBuiltChecks is empty, want as-built checks")
+	}
 	if stored.Prompt != "" {
 		t.Errorf("stored manifest Prompt = %q, want empty", stored.Prompt)
 	}
@@ -89,6 +105,7 @@ func TestSmokeRealVM(t *testing.T) {
 		t.Errorf("stored manifest Retries = %d, want 0", stored.Retries)
 	}
 	assertSmokeChecksPassed(t, "stored manifest", stored.Checks)
+	assertSmokeChecksPassed(t, "stored manifest as-built", stored.AsBuiltChecks)
 
 	offlineChecks, err := pipeline.RunVerify(ctx, result.ImagePath, opts)
 	if err != nil {

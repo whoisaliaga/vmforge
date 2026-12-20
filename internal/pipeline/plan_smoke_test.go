@@ -151,6 +151,17 @@ func TestSmokePlanTopology(t *testing.T) {
 		}
 		t.Fatal("RunPlan() topology Verified = false, want true")
 	}
+	if len(result.Topology.AsBuiltChecks) == 0 {
+		t.Fatal("RunPlan() topology AsBuiltChecks is empty, want as-built checks")
+	}
+	for _, check := range result.Topology.AsBuiltChecks {
+		if !check.Passed {
+			t.Errorf("failed as-built check %s: expected %q, observed %q", check.ID, check.Expected, check.Observed)
+		}
+	}
+	if !result.Topology.AsBuiltVerified {
+		t.Error("RunPlan() topology AsBuiltVerified = false, want true")
+	}
 	if len(planner.feedbacks) != 2 || len(planner.feedbacks[1]) == 0 {
 		t.Fatalf("attempt feedback = %#v, want unknown-role feedback on second attempt", planner.feedbacks)
 	}
@@ -182,6 +193,9 @@ func TestSmokePlanTopology(t *testing.T) {
 	if stored.Version != 2 || !stored.Verified || stored.Prompt != prompt || stored.Model != "offline-fake-planner" || stored.Retries != 1 {
 		t.Errorf("stored manifest metadata = version %d, verified %t, prompt %q, model %q, retries %d",
 			stored.Version, stored.Verified, stored.Prompt, stored.Model, stored.Retries)
+	}
+	if !stored.AsBuiltVerified || len(stored.AsBuiltChecks) == 0 {
+		t.Errorf("stored manifest as-built verified/checks = %t/%d, want true/non-empty", stored.AsBuiltVerified, len(stored.AsBuiltChecks))
 	}
 	if len(stored.Nodes) != 2 {
 		t.Fatalf("stored manifest nodes = %d, want 2", len(stored.Nodes))
@@ -215,8 +229,9 @@ func TestSmokePlanTopology(t *testing.T) {
 	if afterQEMU := smokeQEMUCountCurrent(); afterQEMU != 0 {
 		t.Errorf("QEMU processes after smoke plan run = %d, want 0", afterQEMU)
 	}
-	t.Logf("SmokePlan topology: total %s, dry-validation rejection %s, offline verify %s, checks %d",
-		totalDuration, planner.midAttemptAt, verifyDuration, len(result.Topology.Checks))
+	t.Logf("SmokePlan topology: total %s, dry-validation rejection %s, offline verify %s, checks %d, as-built checks %d (as-built %s)",
+		totalDuration, planner.midAttemptAt, verifyDuration, len(result.Topology.Checks),
+		len(result.Topology.AsBuiltChecks), result.Topology.Manifest.Timings.AsBuilt)
 }
 
 func TestSmokePlanUnsupported(t *testing.T) {

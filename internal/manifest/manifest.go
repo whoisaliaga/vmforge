@@ -34,10 +34,11 @@ type PackageVersion struct {
 
 // Timings records the wall-clock duration of each pipeline stage.
 type Timings struct {
-	Total  time.Duration `json:"total"`
-	Build  time.Duration `json:"build"`
-	Boot   time.Duration `json:"boot"`
-	Verify time.Duration `json:"verify"`
+	Total   time.Duration `json:"total"`
+	Build   time.Duration `json:"build"`
+	Boot    time.Duration `json:"boot"`
+	Verify  time.Duration `json:"verify"`
+	AsBuilt time.Duration `json:"as_built,omitempty"`
 }
 
 // Manifest contains the information needed to audit and re-verify an image.
@@ -53,8 +54,10 @@ type Manifest struct {
 	ImageSHA256         string            `json:"image_sha256"`
 	Packages            []PackageVersion  `json:"packages"`
 	Checks              []verify.Check    `json:"checks"`
+	AsBuiltChecks       []verify.Check    `json:"as_built_checks,omitempty"`
 	Retries             int               `json:"retries"`
 	Verified            bool              `json:"verified"`
+	AsBuiltVerified     bool              `json:"as_built_verified"`
 	Timings             Timings           `json:"timings"`
 	BuildKeyFingerprint string            `json:"build_key_fingerprint"`
 	InstanceID          string            `json:"instance_id"`

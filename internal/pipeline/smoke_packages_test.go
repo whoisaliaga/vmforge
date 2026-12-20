@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/judainho/vmforge/internal/manifest"
 	"github.com/judainho/vmforge/internal/pipeline"
 	"github.com/judainho/vmforge/internal/spec"
 )
@@ -45,7 +46,29 @@ func TestSmokePackagesDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunBuild() error = %v", err)
 	}
+	t.Logf("RunBuild() Verified=%t AsBuiltVerified=%t live checks=%d as-built checks=%d timings: build %s, boot %s, verify %s, as-built %s",
+		result.Verified, result.AsBuiltVerified, len(result.Checks), len(result.AsBuiltChecks),
+		result.Manifest.Timings.Build, result.Manifest.Timings.Boot, result.Manifest.Timings.Verify,
+		result.Manifest.Timings.AsBuilt)
 	assertSmokeChecksPassed(t, "build", result.Checks)
+	if len(result.AsBuiltChecks) == 0 {
+		t.Fatal("RunBuild() AsBuiltChecks is empty, want as-built checks")
+	}
+	assertSmokeChecksPassed(t, "as-built", result.AsBuiltChecks)
+	if !result.AsBuiltVerified {
+		t.Error("RunBuild() AsBuiltVerified = false, want true")
+	}
+	if !result.Verified {
+		t.Error("RunBuild() Verified = false, want true")
+	}
+	stored, err := manifest.Load(result.ManifestPath)
+	if err != nil {
+		t.Fatalf("load output manifest: %v", err)
+	}
+	if !stored.Verified || !stored.AsBuiltVerified || len(stored.AsBuiltChecks) == 0 {
+		t.Errorf("stored manifest verified/as-built = %t/%t checks=%d, want true/true/non-empty",
+			stored.Verified, stored.AsBuiltVerified, len(stored.AsBuiltChecks))
+	}
 
 	asBuilt, err := pipeline.RunVerify(ctx, result.ImagePath, opts)
 	if err != nil {

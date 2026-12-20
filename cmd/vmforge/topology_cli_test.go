@@ -12,6 +12,7 @@ import (
 	"github.com/judainho/vmforge/internal/catalog"
 	"github.com/judainho/vmforge/internal/llm"
 	"github.com/judainho/vmforge/internal/manifest"
+	"github.com/judainho/vmforge/internal/pipeline"
 	"github.com/judainho/vmforge/internal/spec"
 	"github.com/judainho/vmforge/internal/topology"
 	"github.com/judainho/vmforge/internal/verify"
@@ -274,5 +275,62 @@ nodes:
 	}
 	if !strings.Contains(stderr.String(), `unknown role "nope"`) {
 		t.Errorf("build --from invalid topology stderr = %q, want topology validation error", stderr.String())
+	}
+}
+
+func TestPrintTopologyBuildSummaryListsAsBuiltChecks(t *testing.T) {
+	result := pipeline.TopologyResult{
+		Dir: "out/lab", ManifestPath: "out/lab/manifest.json", Verified: false,
+		Checks: []verify.Check{{ID: "exporter/fw.default_deny", Passed: true}},
+		AsBuiltChecks: []verify.Check{
+			{ID: "exporter/fw.default_deny", Passed: true},
+			{ID: "exporter/role.node-exporter.http.9100/metrics", Expected: "HTTP 200", Observed: "connection refused", Passed: false},
+		},
+		Manifest: manifest.TopologyManifest{
+			Version: manifest.TopologyVersion,
+			Nodes:   []manifest.TopologyNodeManifest{{Name: "exporter", Image: "exporter.qcow2"}},
+		},
+	}
+	var output bytes.Buffer
+	printTopologyBuildSummary(&output, result)
+	for _, fragment := range []string{
+		"verified: false",
+		"checks: 1 passed, 0 failed",
+		"failed as-built: exporter/role.node-exporter.http.9100/metrics",
+		"  expected: HTTP 200",
+		"  observed: connection refused",
+		"as-built: 1 passed, 1 failed",
+	} {
+		if !strings.Contains(output.String(), fragment) {
+			t.Errorf("printTopologyBuildSummary() = %q, want fragment %q", output.String(), fragment)
+		}
+	}
+}
+
+func TestManifestCommandShowsTopologyAsBuiltVerdict(t *testing.T) {
+	dir := t.TempDir()
+	record := sampleCLITopologyManifest(t)
+	record.Timings.AsBuilt = 7 * time.Second
+	record.AsBuiltVerified = true
+	record.AsBuiltChecks = []verify.Check{
+		{ID: "exporter-1/fw.default_deny", Passed: true},
+		{ID: "exporter-1/port.tcp/9100.listen", Passed: true},
+	}
+	if err := manifest.SaveTopology(manifest.PathForTopology(dir), record); err != nil {
+		t.Fatalf("SaveTopology() error = %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	gotCode := run([]string{"manifest", dir}, &stdout, &stderr)
+	if gotCode != 0 || stderr.String() != "" {
+		t.Fatalf("run(manifest topology dir) = code %d, stderr %q; want code 0 and empty stderr", gotCode, stderr.String())
+	}
+	for _, fragment := range []string{
+		"as-built verified: true",
+		"as-built checks: 2 passed, 0 failed",
+		"as-built 7s",
+	} {
+		if !strings.Contains(stdout.String(), fragment) {
+			t.Errorf("manifest topology summary = %q, want fragment %q", stdout.String(), fragment)
+		}
 	}
 }

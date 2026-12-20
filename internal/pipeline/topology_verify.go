@@ -30,7 +30,15 @@ func RunTopologyVerify(ctx context.Context, dir string, opts TopologyOptions) (c
 	if err != nil {
 		return nil, err
 	}
+	return verifyTopologyImages(ctx, record, topologyDir, opts)
+}
 
+// verifyTopologyImages boots every node from its saved flattened image through
+// fresh overlays and access-only seeds and runs the full topology checks. It
+// takes the manifest data in memory so RunTopology can verify the delivered
+// images before manifest.json is written, and RunTopologyVerify loads the
+// manifest and calls the same core. It never writes into topologyDir.
+func verifyTopologyImages(ctx context.Context, record manifest.TopologyManifest, topologyDir string, opts TopologyOptions) (checks []verify.Check, returnErr error) {
 	// Integrity gate: verify every saved image before booting anything.
 	for _, node := range record.Nodes {
 		if node.Image == "" || filepath.Base(node.Image) != node.Image {

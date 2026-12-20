@@ -85,13 +85,19 @@ func sampleTopologyManifest() manifest.TopologyManifest {
 			Expected: "tcp/9100 on exporter-1 (10.10.0.10) reachable from scraper",
 			Observed: "reachable", Passed: true,
 		}},
-		Retries:  0,
-		Verified: true,
+		AsBuiltChecks: []verify.Check{{
+			ID: "exporter-1/role.node-exporter.http.9100/metrics", Kind: "http_get",
+			Expected: "HTTP 200", Observed: "HTTP 200", Passed: true,
+		}},
+		AsBuiltVerified: true,
+		Retries:         0,
+		Verified:        true,
 		Timings: manifest.Timings{
-			Total:  10 * time.Second,
-			Build:  4 * time.Second,
-			Boot:   3 * time.Second,
-			Verify: 2 * time.Second,
+			Total:   10 * time.Second,
+			Build:   4 * time.Second,
+			Boot:    3 * time.Second,
+			Verify:  2 * time.Second,
+			AsBuilt: 5 * time.Second,
 		},
 		BuildKeyFingerprint: "SHA256:build-key",
 		Baseline:            append([]verify.Listener(nil), verify.DefaultBaseline...),
@@ -124,6 +130,7 @@ func TestSaveLoadTopologyRoundTrip(t *testing.T) {
 		`"network"`, `"backend"`, `"l2-repeater"`,
 		`"image"`, `"image_sha256"`, `"base"`, `"packages"`, `"actions_marker"`, `"checks"`,
 		`"cross_node_checks"`, `"retries"`, `"verified"`, `"timings"`, `"total"`, `"build"`, `"boot"`, `"verify"`,
+		`"as_built"`, `"as_built_checks"`, `"as_built_verified"`,
 		`"build_key_fingerprint"`, `"created_at"`,
 	} {
 		if !bytes.Contains(encoded, []byte(key)) {
@@ -172,5 +179,32 @@ func TestDetectVersionDistinguishesV1AndV2(t *testing.T) {
 	}
 	if err := manifest.SaveTopology(filepath.Join(dir, "invalid.json"), manifest.TopologyManifest{Version: 1}); err == nil {
 		t.Fatal("SaveTopology() accepted version 1, want version error")
+	}
+}
+
+func TestLoadLegacyTopologyManifestWithoutAsBuiltFields(t *testing.T) {
+	dir := t.TempDir()
+	path := manifest.PathForTopology(dir)
+	legacy := `{
+  "version": 2,
+  "topology": {"name": "legacy-lab", "nodes": ["exporter-1"], "networks": ["lab"]},
+  "nodes": [{"name": "exporter-1", "image": "exporter-1.qcow2", "image_sha256": "abc", "checks": []}],
+  "cross_node_checks": [],
+  "verified": true,
+  "timings": {"total": 10000000000, "build": 4000000000, "boot": 3000000000, "verify": 2000000000}
+}
+`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := manifest.LoadTopology(path)
+	if err != nil {
+		t.Fatalf("LoadTopology(legacy) error = %v", err)
+	}
+	if got.Version != 2 || !got.Verified || got.Topology.Name != "legacy-lab" {
+		t.Fatalf("LoadTopology(legacy) = %#v, want version 2 verified manifest", got)
+	}
+	if got.AsBuiltVerified || got.AsBuiltChecks != nil || got.Timings.AsBuilt != 0 {
+		t.Errorf("LoadTopology(legacy) as-built fields = %t/%#v/%s, want zero values", got.AsBuiltVerified, got.AsBuiltChecks, got.Timings.AsBuilt)
 	}
 }

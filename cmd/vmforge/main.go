@@ -152,7 +152,7 @@ func newRootCommandWithFactories(newGenerator generatorFactory, newPlanner plann
 	build := &cobra.Command{
 		Use:   "build [description] | build --from <spec-or-topology.yaml>",
 		Short: "Plan, build, and verify a VM image or topology",
-		Long:  "With a description, vmforge asks the LLM to plan a single VM spec, a multi-node topology using only curated catalog roles, or an honest unsupported result. At most 3 total attempts are made; dry-validation, unknown-role, and host-budget failures return structured feedback to the LLM without booting a VM, and a repeated failed plan is not rebuilt. Use --from to build an existing spec or topology without the LLM.",
+		Long:  "With a description, vmforge asks the LLM to plan a single VM spec, a multi-node topology using only curated catalog roles, or an honest unsupported result. At most 3 total attempts are made; dry-validation, unknown-role, and host-budget failures return structured feedback to the LLM without booting a VM, and a repeated failed plan is not rebuilt. Use --from to build an existing spec or topology without the LLM. Every build finishes by booting the flattened delivered image as built, and verified requires both the live-VM checks and the as-built checks to pass.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			from, _ := cmd.Flags().GetString("from")
 			if from != "" {
@@ -476,6 +476,7 @@ func printTopologyBuildSummary(output io.Writer, result pipeline.TopologyResult)
 		fmt.Fprintf(output, "node %s: %s\n", node.Name, filepath.Join(result.Dir, node.Image))
 	}
 	printCheckSummary(output, result.Checks)
+	printAsBuiltSummary(output, result.AsBuiltChecks)
 }
 
 func printTopologyManifestSummary(output io.Writer, record manifest.TopologyManifest) {
@@ -491,10 +492,19 @@ func printTopologyManifestSummary(output io.Writer, record manifest.TopologyMani
 	for _, node := range record.Nodes {
 		fmt.Fprintf(output, "  %s: image %s sha256 %s checks %d\n", node.Name, node.Image, node.ImageSHA256, len(node.Checks))
 	}
-	fmt.Fprintf(output, "timings: total %s, build %s, boot %s, verify %s\n",
+	timings := fmt.Sprintf("timings: total %s, build %s, boot %s, verify %s",
 		record.Timings.Total, record.Timings.Build, record.Timings.Boot, record.Timings.Verify)
+	if record.Timings.AsBuilt != 0 {
+		timings += fmt.Sprintf(", as-built %s", record.Timings.AsBuilt)
+	}
+	fmt.Fprintln(output, timings)
 	passed, failed := countTopologyChecks(record)
 	fmt.Fprintf(output, "checks: %d passed, %d failed\n", passed, failed)
+	if len(record.AsBuiltChecks) > 0 || record.AsBuiltVerified {
+		asBuiltPassed, asBuiltFailed := countChecks(record.AsBuiltChecks)
+		fmt.Fprintf(output, "as-built verified: %t\n", record.AsBuiltVerified)
+		fmt.Fprintf(output, "as-built checks: %d passed, %d failed\n", asBuiltPassed, asBuiltFailed)
+	}
 }
 
 func joinOrNone(values []string) string {
@@ -504,17 +514,26 @@ func joinOrNone(values []string) string {
 	return strings.Join(values, ", ")
 }
 
+func countChecks(checks []verify.Check) (int, int) {
+	passed := 0
+	failed := 0
+	for _, check := range checks {
+		if check.Passed {
+			passed++
+		} else {
+			failed++
+		}
+	}
+	return passed, failed
+}
+
 func countTopologyChecks(record manifest.TopologyManifest) (int, int) {
 	passed := 0
 	failed := 0
 	count := func(checks []verify.Check) {
-		for _, check := range checks {
-			if check.Passed {
-				passed++
-			} else {
-				failed++
-			}
-		}
+		checkPassed, checkFailed := countChecks(checks)
+		passed += checkPassed
+		failed += checkFailed
 	}
 	for _, node := range record.Nodes {
 		count(node.Checks)
@@ -532,6 +551,7 @@ func printBuildSummary(output io.Writer, result pipeline.Result) {
 		fmt.Fprint(output, formatUsageLine(usage, result.Manifest.CostUSD))
 	}
 	printCheckSummary(output, result.Checks)
+	printAsBuiltSummary(output, result.AsBuiltChecks)
 }
 
 func encodeIndentedJSON(output io.Writer, value any) error {
@@ -612,6 +632,21 @@ func printCheckSummary(output io.Writer, checks []verify.Check) bool {
 		fmt.Fprintf(output, "failed: %s\n  expected: %s\n  observed: %s\n", check.ID, check.Expected, check.Observed)
 	}
 	fmt.Fprintf(output, "checks: %d passed, %d failed\n", passed, failed)
+	return failed == 0
+}
+
+func printAsBuiltSummary(output io.Writer, checks []verify.Check) bool {
+	passed := 0
+	failed := 0
+	for _, check := range checks {
+		if check.Passed {
+			passed++
+			continue
+		}
+		failed++
+		fmt.Fprintf(output, "failed as-built: %s\n  expected: %s\n  observed: %s\n", check.ID, check.Expected, check.Observed)
+	}
+	fmt.Fprintf(output, "as-built: %d passed, %d failed\n", passed, failed)
 	return failed == 0
 }
 

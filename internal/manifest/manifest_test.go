@@ -45,13 +45,19 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			ID: "ssh.root_login_off", Kind: "ssh",
 			Expected: "root login rejected", Observed: "root login rejected", Passed: true,
 		}},
-		Retries:  0,
-		Verified: true,
+		AsBuiltChecks: []verify.Check{{
+			ID: "pkg.nginx", Kind: "package",
+			Expected: "install ok installed", Observed: "install ok installed", Passed: true,
+		}},
+		AsBuiltVerified: true,
+		Retries:         0,
+		Verified:        true,
 		Timings: manifest.Timings{
-			Total:  10 * time.Second,
-			Build:  4 * time.Second,
-			Boot:   3 * time.Second,
-			Verify: 2 * time.Second,
+			Total:   10 * time.Second,
+			Build:   4 * time.Second,
+			Boot:    3 * time.Second,
+			Verify:  2 * time.Second,
+			AsBuilt: 5 * time.Second,
 		},
 		BuildKeyFingerprint: "SHA256:build-key",
 		InstanceID:          "i-test",
@@ -72,6 +78,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	for _, key := range []string{
 		`"base_image"`, `"image_path"`, `"image_sha256"`, `"build_key_fingerprint"`,
 		`"instance_id"`, `"created_at"`, `"total"`, `"build"`, `"boot"`, `"verify"`,
+		`"as_built"`, `"as_built_checks"`, `"as_built_verified"`,
 		`"usage"`, `"tokens_in"`, `"tokens_out"`, `"cache_tokens"`, `"cost_usd"`,
 	} {
 		if !bytes.Contains(encoded, []byte(key)) {
@@ -128,5 +135,31 @@ func TestPathForImageAndSHA256File(t *testing.T) {
 	}
 	if _, err := manifest.SHA256File(path + ".missing"); err == nil {
 		t.Fatal("SHA256File(missing) error = nil")
+	}
+}
+
+func TestLoadLegacyManifestWithoutAsBuiltFields(t *testing.T) {
+	dir := t.TempDir()
+	path := manifest.PathForImage(filepath.Join(dir, "legacy.qcow2"))
+	legacy := `{
+  "version": 1,
+  "spec": {"name": "legacy", "base": "ubuntu-24.04", "users": [{"name": "deploy"}]},
+  "checks": [{"id": "ssh.root_login_off", "kind": "ssh", "expected": "rejected", "observed": "rejected", "passed": true}],
+  "verified": true,
+  "timings": {"total": 10000000000, "build": 4000000000, "boot": 3000000000, "verify": 2000000000}
+}
+`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := manifest.Load(path)
+	if err != nil {
+		t.Fatalf("Load(legacy) error = %v", err)
+	}
+	if got.Version != 1 || !got.Verified || len(got.Checks) != 1 {
+		t.Fatalf("Load(legacy) = %#v, want version 1 verified manifest with checks", got)
+	}
+	if got.AsBuiltVerified || got.AsBuiltChecks != nil || got.Timings.AsBuilt != 0 {
+		t.Errorf("Load(legacy) as-built fields = %t/%#v/%s, want zero values", got.AsBuiltVerified, got.AsBuiltChecks, got.Timings.AsBuilt)
 	}
 }

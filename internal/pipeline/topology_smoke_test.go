@@ -216,6 +216,17 @@ func TestSmokeTopologyThreeVMs(t *testing.T) {
 		}
 		t.Fatal("RunTopology() Verified = false, want true")
 	}
+	if len(result.AsBuiltChecks) == 0 {
+		t.Fatal("RunTopology() AsBuiltChecks is empty, want as-built checks")
+	}
+	for _, check := range result.AsBuiltChecks {
+		if !check.Passed {
+			t.Errorf("failed as-built check %s: expected %q, observed %q", check.ID, check.Expected, check.Observed)
+		}
+	}
+	if !result.AsBuiltVerified {
+		t.Error("RunTopology() AsBuiltVerified = false, want true")
+	}
 	if result.Dir != filepath.Join(outDir, "lab") {
 		t.Errorf("result.Dir = %q, want %q", result.Dir, filepath.Join(outDir, "lab"))
 	}
@@ -308,6 +319,14 @@ func TestSmokeTopologyThreeVMs(t *testing.T) {
 	}
 	if stored.Version != 2 || !stored.Verified {
 		t.Errorf("stored manifest version/verified = %d/%v, want 2/true", stored.Version, stored.Verified)
+	}
+	if !stored.AsBuiltVerified || len(stored.AsBuiltChecks) == 0 {
+		t.Errorf("stored manifest as-built verified/checks = %t/%d, want true/non-empty", stored.AsBuiltVerified, len(stored.AsBuiltChecks))
+	}
+	for _, check := range stored.AsBuiltChecks {
+		if !check.Passed {
+			t.Errorf("stored manifest failed as-built check %s: expected %q, observed %q", check.ID, check.Expected, check.Observed)
+		}
 	}
 	if stored.Network.Backend != "l2-repeater" {
 		t.Errorf("stored manifest network backend = %q, want l2-repeater", stored.Network.Backend)
@@ -436,8 +455,8 @@ func TestSmokeTopologyThreeVMs(t *testing.T) {
 	assertNoNewLoopbackUDPListeners(t, beforeListeners)
 	assertWorkDirCleaned(t, workDir)
 	timings := result.Manifest.Timings
-	t.Logf("topology smoke verified %d checks in %s (build %s, boot %s, verify %s)",
-		len(result.Checks), time.Since(totalStart), timings.Build, timings.Boot, timings.Verify)
+	t.Logf("topology smoke verified %d live checks + %d as-built checks in %s (build %s, boot %s, verify %s, as-built %s)",
+		len(result.Checks), len(result.AsBuiltChecks), time.Since(totalStart), timings.Build, timings.Boot, timings.Verify, timings.AsBuilt)
 }
 
 func copyFileForSmoke(t *testing.T, source, destination string) {

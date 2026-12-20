@@ -158,7 +158,9 @@ Flags disponibles:
 | `eval` | `--suite <directorio>` (obligatorio) y `--model <modelo>` para ambos brazos. |
 | `validate`, `verify`, `manifest` | Sin flags propios; detectan v1 (spec/imagen) o topología por el archivo o directorio. |
 
-`verify` observa la imagen tal como se entregó (arranca un overlay nuevo con un seed de solo acceso: no reinstala paquetes ni vuelve a aplicar el firewall) y exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`; si recibe un directorio, usa el `manifest.json` v2 de la topología. `manifest` imprime el JSON del manifest v1 y un resumen legible del manifest v2. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+`verify` observa la imagen tal como se entregó (arranca un overlay nuevo con un seed de solo acceso: no reinstala paquetes ni vuelve a aplicar el firewall) y exige que el manifest esté junto a la imagen con el nombre `<imagen>.manifest.json`; si recibe un directorio, usa el `manifest.json` v2 de la topología. `manifest` imprime el JSON del manifest v1 y un resumen legible del manifest v2, incluido el veredicto as-built cuando está presente. `eval` ejecuta la suite de 30 prompts con la API de llmapi y VMs reales; no es un test unitario ni una demo offline. La ayuda completa está en `./vmforge --help` y `./vmforge <comando> --help`.
+
+`build` termina con un **arranque as-built** de la imagen final ya aplanada: la arranca con un overlay nuevo y un seed de solo acceso (sin reinstalar paquetes ni re-aplicar el firewall), espera readiness con el marcador de acciones y repite los checks. El veredicto `verified` es `true` solo si pasan **ambos**: los checks de la VM viva durante el build y los checks de la imagen tal como se entrega. Los fallos de checks as-built se imprimen como `failed as-built: <id>` con `expected`/`observed`, junto con la línea `as-built: N passed, M failed`. El costo es **un arranque extra por VM** (del orden de 25 s con KVM). El manifest v1 registra los campos opcionales `as_built_checks`, `as_built_verified` y el tiempo `as_built`; los manifests antiguos sin esos campos siguen cargando y funcionando.
 
 ### Topologías multi-VM (v2)
 
@@ -184,7 +186,7 @@ nodes:
 Comportamiento por comando para topologías:
 
 - `validate <topologia.yaml>`: parseo estricto, validación contra el catálogo embebido, expansión, derivación de enlaces y compuerta de presupuesto del host (`policy.ReadHost` + `CheckTopology`) sin arrancar ninguna VM. Imprime `OK` y una línea resumen (`topology`, nodos, redes, CPUs y MB totales) o los errores estructurados por stderr con salida 1.
-- `build --from <topologia.yaml>`: valida, arranca todos los nodos por olas, verifica los checks v1 prefijados por nodo, los checks de rol y los `reach` entre nodos, aplana cada nodo y escribe el manifest `version: 2`. Imprime el directorio de la topología, el manifest, `verified`, la ruta de imagen de cada nodo, el número de checks y cada check fallido con `expected`/`observed`; sale con 0 solo si `verified` es true. Los errores van a stderr.
+- `build --from <topologia.yaml>`: valida, arranca todos los nodos por olas, verifica los checks v1 prefijados por nodo, los checks de rol y los `reach` entre nodos, aplana cada nodo, ejecuta la verificación **as-built** offline sobre las imágenes aplanadas y escribe el manifest `version: 2`. `verified` es `true` solo si pasan los checks de la VM viva y los as-built. Imprime el directorio de la topología, el manifest, `verified`, la ruta de imagen de cada nodo, el número de checks, cada check fallido con `expected`/`observed` y, aparte, `as-built: N passed, M failed` con cada check as-built fallido; sale con 0 solo si `verified` es true. Los errores van a stderr.
 - `verify <directorio>`: re-verificación offline desde las imágenes guardadas. Comprueba primero el SHA-256 de cada imagen contra el manifest (si no coincide, falla nombrando el nodo sin arrancar QEMU), re-expande la topología con el catálogo embebido y falla con `catalog changed` si cambió la versión de un rol o una fuente pinneada, y luego arranca overlays nuevos con semillas **access-only**: se conservan hostname, usuarios, clave de build nueva, `network-config` con las mismas MAC/IP y el intérprete, pero no se reinstalan paquetes, no se reescriben archivos de rol y `actions.json` queda vacío (el intérprete aún escribe `actions.ok`). Así se observa la imagen tal como se construyó, sin re-descargar artefactos ni enmascarar drift; el firewall persiste en la imagen. No escribe nada dentro del directorio de la topología.
 - `manifest <directorio>`: imprime un resumen legible con nombre, nodos e `image_sha256`, roles, redes, `verified`, tiempos y recuento de checks. Para imágenes v1 mantiene el JSON.
 
@@ -234,9 +236,10 @@ La validación y la verificación son distintas: una spec puede ser válida y au
 
 1. La **VMSpec tipada** pasa esquema, validación semántica y políticas antes de construir.
 2. Cada campo deriva **checks observables** de paquetes, usuarios, servicios, red, puertos, firewall y SSH.
-3. vmforge arranca una **VM real**, espera el centinela `boot-finished` y entra por **SSH** con una clave efímera.
-4. Cada check registra `expected`, `observed` y `passed`; la imagen está verificada solo si pasan todos.
-5. El **manifest** conserva spec, baseline, hashes, versiones y resultados; `verify` los reejecuta sin LLM.
+3. vmforge arranca una **VM real**, espera el centinela `boot-finished` (y el marcador de acciones), entra por **SSH** con una clave efímera y evalúa los checks de la VM viva.
+4. Aplana la imagen entregada y la arranca **tal como salió** con un overlay nuevo, una clave e instance-id frescos y un seed de solo acceso; repite los checks sin reinstalar nada.
+5. Cada check registra `expected`, `observed` y `passed`; la imagen está verificada solo si pasan **todos** los checks en la VM viva **y** en la imagen aplanada as-built. En topologías, `verified` exige lo mismo para todos los nodos y los `reach` entre nodos.
+6. El **manifest** conserva spec, baseline, hashes, versiones, checks vivos (`checks`), checks as-built (`as_built_checks`), el veredicto `as_built_verified` y el tiempo `as_built`; `verify` los reejecuta sin LLM.
 
 El contrato completo, incluida la allowlist base y la semántica de puertos, está en [`docs/verification.md`](docs/verification.md).
 

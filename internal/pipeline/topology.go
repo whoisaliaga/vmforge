@@ -49,11 +49,13 @@ type TopologyOptions struct {
 
 // TopologyResult identifies the artifacts and verification verdict of a topology.
 type TopologyResult struct {
-	Dir          string
-	ManifestPath string
-	Checks       []verify.Check
-	Verified     bool
-	Manifest     manifest.TopologyManifest
+	Dir             string
+	ManifestPath    string
+	Checks          []verify.Check
+	AsBuiltChecks   []verify.Check
+	Verified        bool
+	AsBuiltVerified bool
+	Manifest        manifest.TopologyManifest
 }
 
 // EffectiveVMSpec builds the v1-compatible VMSpec of an expanded topology node
@@ -606,7 +608,6 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 	} else if cost, ok := llm.CostUSD(opts.Usage, opts.Model); ok {
 		costUSD = &cost
 	}
-	verified := allChecksPassed(checks)
 	record := manifest.TopologyManifest{
 		Version: manifest.TopologyVersion,
 		Prompt:  opts.Prompt,
@@ -621,32 +622,52 @@ func RunTopology(ctx context.Context, top topology.Topology, opts TopologyOption
 			Expanded: expanded,
 			Links:    links,
 		},
-		Catalog:         catalogEntries,
-		Network:         manifest.NetworkSummary{Backend: manifest.NetworkBackendL2Repeater},
-		Nodes:           nodeManifests,
-		CrossNodeChecks: crossNodeChecks,
-		Retries:         opts.Retries,
-		Verified:        verified,
-		Timings: manifest.Timings{
-			Total:  time.Since(totalStart),
-			Build:  buildDuration,
-			Boot:   bootDuration,
-			Verify: verifyDuration,
-		},
+		Catalog:             catalogEntries,
+		Network:             manifest.NetworkSummary{Backend: manifest.NetworkBackendL2Repeater},
+		Nodes:               nodeManifests,
+		CrossNodeChecks:     crossNodeChecks,
+		Retries:             opts.Retries,
 		BuildKeyFingerprint: key.Fingerprint,
 		Baseline:            append([]verify.Listener(nil), verify.DefaultBaseline...),
 		CreatedAt:           time.Now().UTC(),
 	}
+
+	// Verify the flattened images as delivered before writing manifest.json. The
+	// image hashes were just computed, so the integrity gate in the shared core
+	// is trivially satisfied but stays on the same code path as offline verify.
+	asBuiltOpts := opts
+	asBuiltOpts.Catalog = cat
+	asBuiltOpts.WorkDir = filepath.Join(topoWorkDir, "as-built-verify")
+	asBuiltStart := time.Now()
+	asBuiltChecks, err := verifyTopologyImages(ctx, record, topologyDir, asBuiltOpts)
+	asBuiltDuration := time.Since(asBuiltStart)
+	if err != nil {
+		return TopologyResult{}, fmt.Errorf("as-built verification of topology %q: %w", top.Name, err)
+	}
+	verified, asBuiltVerified := verdictFromChecks(checks, asBuiltChecks)
+	record.AsBuiltChecks = asBuiltChecks
+	record.Verified = verified
+	record.AsBuiltVerified = asBuiltVerified
+	record.Timings = manifest.Timings{
+		Total:   time.Since(totalStart),
+		Build:   buildDuration,
+		Boot:    bootDuration,
+		Verify:  verifyDuration,
+		AsBuilt: asBuiltDuration,
+	}
+
 	manifestPath := manifest.PathForTopology(topologyDir)
 	if err := manifest.SaveTopology(manifestPath, record); err != nil {
 		return TopologyResult{}, err
 	}
 	return TopologyResult{
-		Dir:          topologyDir,
-		ManifestPath: manifestPath,
-		Checks:       checks,
-		Verified:     verified,
-		Manifest:     record,
+		Dir:             topologyDir,
+		ManifestPath:    manifestPath,
+		Checks:          checks,
+		AsBuiltChecks:   asBuiltChecks,
+		Verified:        verified,
+		AsBuiltVerified: asBuiltVerified,
+		Manifest:        record,
 	}, nil
 }
 

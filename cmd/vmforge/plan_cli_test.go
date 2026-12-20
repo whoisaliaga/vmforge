@@ -254,3 +254,41 @@ func TestBuildPromptSpecAndTopologySummariesWithUsage(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildPromptAsBuiltFailureListsChecksAndExitsOne(t *testing.T) {
+	cost := 0.03364
+	planner := newCLIFakePlanner()
+	root := newRootCommandWithPlannerAndExecutor(func(string) (llm.Planner, error) { return planner, nil },
+		func(context.Context, string, llm.Planner, *catalog.Catalog, pipeline.PlanOptions) (pipeline.PlanResult, error) {
+			buildResult := pipeline.Result{
+				ImagePath: "web.qcow2", ManifestPath: "web.qcow2.manifest.json", Verified: false, Attempts: 1,
+				TokensIn: 100000, TokensOut: 50000, CacheTokens: 20000,
+				Checks: []verify.Check{{ID: "svc.nginx.service", Passed: true}},
+				AsBuiltChecks: []verify.Check{
+					{ID: "svc.nginx.service", Passed: true},
+					{ID: "pkg.nginx", Expected: "install ok installed", Observed: "not installed", Passed: false},
+				},
+				Manifest: manifest.Manifest{CostUSD: &cost},
+			}
+			return pipeline.PlanResult{Kind: llm.PlanSpec, Build: &buildResult}, nil
+		})
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"build", "Ubuntu with Nginx"})
+	err := root.Execute()
+	if !errors.Is(err, errVerification) {
+		t.Fatalf("build as-built failure error = %v, want errVerification; stderr %q", err, stderr.String())
+	}
+	for _, fragment := range []string{
+		"verified: false",
+		"failed as-built: pkg.nginx",
+		"  expected: install ok installed",
+		"  observed: not installed",
+		"as-built: 1 passed, 1 failed",
+	} {
+		if !strings.Contains(stdout.String(), fragment) {
+			t.Errorf("build spec stdout = %q, want fragment %q", stdout.String(), fragment)
+		}
+	}
+}

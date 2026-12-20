@@ -83,8 +83,10 @@ type TopologyManifest struct {
 	Network             NetworkSummary         `json:"network"`
 	Nodes               []TopologyNodeManifest `json:"nodes"`
 	CrossNodeChecks     []verify.Check         `json:"cross_node_checks"`
+	AsBuiltChecks       []verify.Check         `json:"as_built_checks,omitempty"`
 	Retries             int                    `json:"retries"`
 	Verified            bool                   `json:"verified"`
+	AsBuiltVerified     bool                   `json:"as_built_verified"`
 	Timings             Timings                `json:"timings"`
 	BuildKeyFingerprint string                 `json:"build_key_fingerprint"`
 	Baseline            []verify.Listener      `json:"baseline"`
