@@ -18,6 +18,7 @@ go build ./cmd/vmforge
 
 # Validación de una topología multi-VM (catálogo, expansión, enlaces y presupuesto del host).
 ./vmforge validate examples/lab-exporters.yaml
+./vmforge validate examples/web-docker-tls.yaml
 
 # Generación, build y verificación a partir de un prompt.
 export LLM_API_KEY="..."
@@ -89,7 +90,15 @@ El bucle de planificación hace **como máximo 3 intentos totales** (ADR-0018), 
 - Repetir un plan idéntico al último que falló corta el bucle sin reconstruir.
 - El manifest registra `prompt`, `model`, `retries = intentos - 1`, `usage` y `cost_usd` igual que en v1.
 
-El catálogo curado actual tiene **un solo rol (`node-exporter`)**. Por eso la mayoría de pedidos multi-nodo (bases de datos, clústeres, SDN, etc.) responderán correctamente `unsupported` con `node-exporter` como rol cercano hasta que se agreguen más roles T1.
+El catálogo curado embebido incluye estos roles T1:
+
+| Rol | Paquetes | Puertos | Qué hace |
+| --- | --- | --- | --- |
+| `node-exporter` | — | `9100/tcp` | Exportador de métricas de Prometheus; `provides: metrics-endpoint`. |
+| `nginx-tls` | `nginx` | `443/tcp` (`https`) | Nginx con certificado autofirmado (`cn`, por defecto `localhost`), respuesta 200 sobre TLS y **sin** escuchar en el puerto 80; `provides: web-https`. |
+| `docker-host` | `docker.io` | — | Motor Docker habilitado (`docker.service`). |
+
+Pedidos fuera de estos roles (bases de datos, clústeres, SDN, etc.) siguen respondiendo correctamente `unsupported` con los roles más cercanos hasta que se agreguen más roles T1.
 
 ### Mapa de paquetes
 
@@ -164,7 +173,7 @@ Flags disponibles:
 
 ### Topologías multi-VM (v2)
 
-Una topología declara redes aisladas y nodos que usan roles del catálogo curado. Cada nodo se expande con IPs estáticas y MACs deterministas; `count` replica un nodo como `<nombre>-1`, `<nombre>-2`, etc. El ejemplo completo [`examples/lab-exporters.yaml`](examples/lab-exporters.yaml) despliega dos `node-exporter` en la red `lab`:
+Una topología declara redes aisladas y nodos que usan roles del catálogo curado. Cada nodo se expande con IPs estáticas y MACs deterministas; `count` replica un nodo como `<nombre>-1`, `<nombre>-2`, etc. El ejemplo completo [`examples/lab-exporters.yaml`](examples/lab-exporters.yaml) despliega dos `node-exporter` en la red `lab`. El ejemplo [`examples/web-docker-tls.yaml`](examples/web-docker-tls.yaml) reproduce el pedido original del usuario («Servidor Ubuntu con Nginx, Docker, usuario deploy con SSH solo por llave y firewall que solo permita 22 y 443») y ahora **pasa** la verificación viva y as-built: un nodo `web` con los roles `nginx-tls` y `docker-host`, HTTPS autofirmado en 443, Docker activo y firewall que solo permite 22 y 443 (nada escucha en 80):
 
 ```yaml
 name: lab-exporters
@@ -278,7 +287,7 @@ La CI de [`.github/workflows/ci.yml`](.github/workflows/ci.yml) comprueba `gofmt
 
 v1 cubre servidores Linux y stacks de aplicación. v2 suma catálogo curado de roles, topologías multi-VM con redes aisladas en userspace, verificación por rol y entre nodos, y re-verificación offline desde las imágenes guardadas. Quedan fuera de esta entrega:
 
-- **v2 pendiente:** más roles curados (T1) —hoy solo existe `node-exporter`, por lo que la mayoría de pedidos multi-nodo responden `unsupported`— y la suite de evaluación v2 con la API real.
+- **v2 pendiente:** más roles curados (T1) —hoy existen `node-exporter`, `nginx-tls` y `docker-host`, así que los pedidos que no encajan en el catálogo responden `unsupported`— y la suite de evaluación v2 con la API real.
 - **v3:** laboratorios de seguridad aislados con debilidades didácticas de un catálogo cerrado.
 
 Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión ([ADR-0008](docs/decisions/0008-alcance-v1.md)).

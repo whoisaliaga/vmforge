@@ -163,6 +163,38 @@ def test_validation(module):
         "days": 30,
     })
     module.validate_action({"do": "systemd_restart", "unit": "node_exporter.service"})
+    module.validate_action({
+        "do": "install_file",
+        "src": "/etc/vmforge/staged/app.conf",
+        "dest": "/etc/app/app.conf",
+        "mode": "0644",
+    })
+
+    base_install = {
+        "do": "install_file",
+        "src": "/etc/vmforge/staged/app.conf",
+        "dest": "/etc/app/app.conf",
+        "mode": "0644",
+    }
+    for mode in ("0644", "0755", "0600", "0640"):
+        module.validate_action(dict(base_install, mode=mode))
+    for action, fragment in (
+        (dict(base_install, src="relative/app.conf"), "invalid path"),
+        (dict(base_install, src="/etc/../app.conf"), "invalid path"),
+        (dict(base_install, src="/staged;rm"), "invalid path"),
+        (dict(base_install, src="/staged\n"), "invalid path"),
+        (dict(base_install, dest="relative/app.conf"), "invalid path"),
+        (dict(base_install, dest="/etc/../app.conf"), "invalid path"),
+        (dict(base_install, dest="/dest;rm"), "invalid path"),
+        (dict(base_install, mode="0777"), "mode"),
+        (dict(base_install, mode="644"), "mode"),
+        (dict(base_install, extra="x"), "unknown field"),
+    ):
+        assert_invalid(module, action, fragment)
+    for field in ("src", "dest", "mode"):
+        missing = dict(base_install)
+        del missing[field]
+        assert_invalid(module, missing, "missing field")
 
     base_fetch_file = {
         "do": "fetch_file",
@@ -361,6 +393,81 @@ def test_fetch_file(module):
             module.urllib.request.urlopen = original_urlopen
 
 
+def test_install_file(module):
+    with tempfile.TemporaryDirectory() as tmp:
+        source = os.path.join(tmp, "staged", "app.conf")
+        os.makedirs(os.path.dirname(source))
+        payload = b"server { listen 443 ssl; }\n"
+        with open(source, "wb") as handle:
+            handle.write(payload)
+
+        for mode in ("0644", "0600", "0640", "0755"):
+            dest = os.path.join(tmp, "final", mode + ".conf")
+            module.install_file({
+                "do": "install_file",
+                "src": source,
+                "dest": dest,
+                "mode": mode,
+            })
+            with open(dest, "rb") as handle:
+                if handle.read() != payload:
+                    raise AssertionError("install_file wrote the wrong content")
+            assert_file_mode(dest, int(mode, 8))
+
+        existing = os.path.join(tmp, "existing.conf")
+        with open(existing, "wb") as handle:
+            handle.write(b"keep")
+        module.install_file({"do": "install_file", "src": source, "dest": existing, "mode": "0600"})
+        with open(existing, "rb") as handle:
+            if handle.read() != payload:
+                raise AssertionError("install_file did not atomically replace an existing dest")
+        assert_file_mode(existing, 0o600)
+
+        missing = os.path.join(tmp, "missing-dir", "missing.conf")
+        assert_raises(module.ActionError, module.install_file, {
+            "do": "install_file",
+            "src": os.path.join(tmp, "nope.conf"),
+            "dest": missing,
+            "mode": "0644",
+        })
+        if os.path.exists(missing):
+            raise AssertionError("missing source left a destination file")
+        leftovers = os.listdir(os.path.dirname(missing)) if os.path.isdir(os.path.dirname(missing)) else []
+        if leftovers:
+            raise AssertionError("missing source left temporary files: %r" % leftovers)
+
+        link_source = os.path.join(tmp, "link.conf")
+        os.symlink(source, link_source)
+        untouched = os.path.join(tmp, "untouched.conf")
+        with open(untouched, "wb") as handle:
+            handle.write(b"keep")
+        assert_raises(module.ActionError, module.install_file, {
+            "do": "install_file",
+            "src": link_source,
+            "dest": untouched,
+            "mode": "0644",
+        })
+        with open(untouched, "rb") as handle:
+            if handle.read() != b"keep":
+                raise AssertionError("rejected symlink source modified the existing dest")
+
+        directory_source = os.path.join(tmp, "staged")
+        assert_raises(module.ActionError, module.install_file, {
+            "do": "install_file",
+            "src": directory_source,
+            "dest": os.path.join(tmp, "from-dir.conf"),
+            "mode": "0644",
+        })
+        assert_raises(module.ActionError, module.install_file, {
+            "do": "install_file",
+            "src": source,
+            "dest": os.path.join(tmp, "bad.conf"),
+            "mode": "0777",
+        })
+        if os.path.exists(os.path.join(tmp, "from-dir.conf")) or os.path.exists(os.path.join(tmp, "bad.conf")):
+            raise AssertionError("invalid install_file created a destination file")
+
+
 def test_selfsigned_cert(module):
     with tempfile.TemporaryDirectory() as tmp:
         cert = os.path.join(tmp, "tls", "cert.pem")
@@ -477,6 +584,12 @@ def test_validate_only(module):
                 "days": 30,
             }]}),
             ("systemd_restart", {"actions": [{"do": "systemd_restart", "unit": "node_exporter.service"}]}),
+            ("install_file", {"actions": [{
+                "do": "install_file",
+                "src": "/etc/vmforge/staged/app.conf",
+                "dest": "/etc/app/app.conf",
+                "mode": "0644",
+            }]}),
         ]
         bad_documents = [
             ("bad fetch_file", {"actions": [{
@@ -494,6 +607,12 @@ def test_validate_only(module):
                 "days": 0,
             }]}),
             ("bad systemd_restart", {"actions": [{"do": "systemd_restart", "unit": "-x.service"}]}),
+            ("bad install_file", {"actions": [{
+                "do": "install_file",
+                "src": "/etc/vmforge/staged/app.conf",
+                "dest": "/etc/app/app.conf",
+                "mode": "0777",
+            }]}),
         ]
         for label, document in good_documents:
             path = os.path.join(tmp, "good-" + label + ".json")
@@ -564,6 +683,7 @@ def main(argv):
     test_validation(module)
     test_archive(module)
     test_fetch_file(module)
+    test_install_file(module)
     test_selfsigned_cert(module)
     test_systemd_restart(module)
     test_validate_only(module)

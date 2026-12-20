@@ -1,0 +1,12 @@
+role: docker-host
+version: 1
+tier: curated
+summary: Docker engine host with the docker.io package
+packages:
+  - docker.io
+actions:
+  - do: systemd_enable
+    unit: docker.service
+checks:
+  - kind: systemd_active
+    unit: docker.service

@@ -74,6 +74,19 @@ type FetchFile struct {
 
 func (FetchFile) isAction() {}
 
+// InstallFile atomically installs a staged regular file at Dest with Mode (one
+// of 0644, 0755, 0600, 0640). It is used to defer a role file until after
+// cloud-init has installed packages, so package postinst scripts do not see a
+// configuration whose dependencies are created later by actions.
+type InstallFile struct {
+	Do   string `json:"do"`
+	Src  string `json:"src"`
+	Dest string `json:"dest"`
+	Mode string `json:"mode"`
+}
+
+func (InstallFile) isAction() {}
+
 // SelfSignedCert generates a self-signed certificate and private key with
 // OpenSSL. The key ends with mode 0600 (created under a restrictive umask)
 // and the certificate with mode 0644. Existing files are overwritten only by
@@ -195,6 +208,20 @@ func validateAction(action Action) error {
 		}
 		if !actionSHA256Pattern.MatchString(typed.SHA256) {
 			return fmt.Errorf("sha256: must be 64 lowercase hex characters")
+		}
+		if err := validateActionPathField("dest", typed.Dest); err != nil {
+			return err
+		}
+		if _, allowed := allowedActionModes[typed.Mode]; !allowed {
+			return fmt.Errorf("mode: must be one of 0640, 0600, 0644, 0755")
+		}
+		return nil
+	case InstallFile:
+		if typed.Do != "install_file" {
+			return fmt.Errorf("do: must be install_file")
+		}
+		if err := validateActionPathField("src", typed.Src); err != nil {
+			return err
 		}
 		if err := validateActionPathField("dest", typed.Dest); err != nil {
 			return err
@@ -398,9 +425,21 @@ func FromRole(resolved catalog.ResolvedRole, templates fs.FS, contexts ...topolo
 			}
 			artifacts.Actions = append(artifacts.Actions, runtimeAction)
 		case "selfsigned_cert":
+			cn := action.CN
+			if action.CNParam != "" {
+				value, exists := resolved.Params[action.CNParam]
+				if !exists {
+					return RoleArtifacts{}, fmt.Errorf("%s: cn_param references unknown parameter %q", prefix, action.CNParam)
+				}
+				text, ok := value.(string)
+				if !ok {
+					return RoleArtifacts{}, fmt.Errorf("%s: cn_param parameter %q must be a string", prefix, action.CNParam)
+				}
+				cn = text
+			}
 			runtimeAction := SelfSignedCert{
 				Do:   "selfsigned_cert",
-				CN:   action.CN,
+				CN:   cn,
 				Cert: action.Cert,
 				Key:  action.Key,
 				Days: action.Days,
@@ -417,6 +456,17 @@ func FromRole(resolved catalog.ResolvedRole, templates fs.FS, contexts ...topolo
 			artifacts.Actions = append(artifacts.Actions, runtimeAction)
 		case "systemd_restart":
 			runtimeAction := SystemdRestart{Do: "systemd_restart", Unit: action.Unit}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "install_file":
+			runtimeAction := InstallFile{
+				Do:   "install_file",
+				Src:  action.Src,
+				Dest: action.Dest,
+				Mode: action.Mode,
+			}
 			if err := validateAction(runtimeAction); err != nil {
 				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
 			}

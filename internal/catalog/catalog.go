@@ -121,7 +121,9 @@ type Action struct {
 	Template        string `yaml:"template,omitempty" json:"template,omitempty"`
 	Unit            string `yaml:"unit,omitempty" json:"unit,omitempty"`
 	CN              string `yaml:"cn,omitempty" json:"cn,omitempty"`
+	CNParam         string `yaml:"cn_param,omitempty" json:"cn_param,omitempty"`
 	Cert            string `yaml:"cert,omitempty" json:"cert,omitempty"`
+	Src             string `yaml:"src,omitempty" json:"src,omitempty"`
 	Key             string `yaml:"key,omitempty" json:"key,omitempty"`
 	Days            int    `yaml:"days,omitempty" json:"days,omitempty"`
 	Name            string `yaml:"name,omitempty" json:"name,omitempty"`
@@ -149,6 +151,7 @@ type Check struct {
 	Method string `yaml:"method,omitempty" json:"method,omitempty"`
 	Port   int    `yaml:"port,omitempty" json:"port,omitempty"`
 	Path   string `yaml:"path,omitempty" json:"path,omitempty"`
+	Scheme string `yaml:"scheme,omitempty" json:"scheme,omitempty"`
 	Expect []int  `yaml:"expect,omitempty" json:"expect,omitempty"`
 	SHA256 string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
 }
@@ -761,7 +764,7 @@ func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError
 
 	fileSourcesReferenced := make(map[string]struct{})
 	for i, action := range role.Actions {
-		validateAction(fmt.Sprintf("actions[%d]", i), action, sourceKinds, add)
+		validateAction(fmt.Sprintf("actions[%d]", i), action, sourceKinds, role.Params, add)
 		if action.Do == "fetch_file" && action.Source != "" {
 			fileSourcesReferenced[action.Source] = struct{}{}
 		}
@@ -1020,7 +1023,7 @@ func validateSource(prefix string, source Source, allowedHosts map[string]struct
 	}
 }
 
-func validateAction(prefix string, action Action, sourceKinds map[string]string, add func(string, string)) {
+func validateAction(prefix string, action Action, sourceKinds map[string]string, params map[string]Param, add func(string, string)) {
 	switch action.Do {
 	case "fetch_archive":
 		validateSourceReference(prefix+".source", action.Source, "archive", sourceKinds, add)
@@ -1029,8 +1032,8 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			add(prefix+".strip_components", "must be between 0 and 3")
 		}
 		rejectFields(prefix, []bool{
-			action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Src != "", action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "fetch_file":
 		validateSourceReference(prefix+".source", action.Source, "file", sourceKinds, add)
@@ -1039,12 +1042,35 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			add(prefix+".mode", "must be one of 0640, 0600, 0644, 0755")
 		}
 		rejectFields(prefix, []bool{
-			action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Src != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
+		}, add)
+	case "install_file":
+		validateDest(prefix+".src", action.Src, add)
+		validateDest(prefix+".dest", action.Dest, add)
+		if _, allowed := allowedActionModes[action.Mode]; !allowed {
+			add(prefix+".mode", "must be one of 0640, 0600, 0644, 0755")
+		}
+		rejectFields(prefix, []bool{
+			action.Source != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "selfsigned_cert":
-		if !cnPattern.MatchString(action.CN) {
+		if action.CN != "" && action.CNParam != "" {
+			add(prefix+".cn", "cn and cn_param are mutually exclusive")
+		} else if action.CN == "" && action.CNParam == "" {
 			add(prefix+".cn", `must match ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+		}
+		if action.CN != "" && !cnPattern.MatchString(action.CN) {
+			add(prefix+".cn", `must match ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+		}
+		if action.CNParam != "" {
+			param, exists := params[action.CNParam]
+			if !exists {
+				add(prefix+".cn_param", fmt.Sprintf("unknown parameter %q", action.CNParam))
+			} else if param.Type != "string" {
+				add(prefix+".cn_param", fmt.Sprintf("parameter %q must be a string", action.CNParam))
+			}
 		}
 		validateDest(prefix+".cert", action.Cert, add)
 		validateDest(prefix+".key", action.Key, add)
@@ -1052,15 +1078,15 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			add(prefix+".days", "must be between 1 and 3650")
 		}
 		rejectFields(prefix, []bool{
-			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "",
+			action.Source != "", action.Dest != "", action.Src != "", action.StripComponents != 0, action.Template != "", action.Unit != "",
 			action.Name != "", action.Port != 0, action.Proto != "", action.Mode != "",
 		}, add)
 	case "git_checkout":
 		validateSourceReference(prefix+".source", action.Source, "git", sourceKinds, add)
 		validateDest(prefix+".dest", action.Dest, add)
 		rejectFields(prefix, []bool{
-			action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Src != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "write_template":
 		if action.Template == "" {
@@ -1077,28 +1103,28 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			}
 		}
 		rejectFields(prefix, []bool{
-			action.Source != "", action.StripComponents != 0, action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Source != "", action.Src != "", action.StripComponents != 0, action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "systemd_enable":
 		validateUnit(prefix+".unit", action.Unit, add)
 		rejectFields(prefix, []bool{
-			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Source != "", action.Src != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "systemd_restart":
 		validateUnit(prefix+".unit", action.Unit, add)
 		rejectFields(prefix, []bool{
-			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Source != "", action.Src != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "user_create":
 		if !userNamePattern.MatchString(action.Name) {
 			add(prefix+".name", "must match ^[a-z_][a-z0-9_-]*$")
 		}
 		rejectFields(prefix, []bool{
-			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Port != 0, action.Proto != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Source != "", action.Src != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "firewall_allow":
 		if action.Port < 1 || action.Port > 65535 {
@@ -1108,8 +1134,8 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 			add(prefix+".proto", "must be tcp or udp")
 		}
 		rejectFields(prefix, []bool{
-			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "",
-			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+			action.Source != "", action.Src != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "",
+			action.Mode != "", action.CN != "", action.CNParam != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	default:
 		add(prefix+".do", fmt.Sprintf("unknown action %q", action.Do))
@@ -1164,20 +1190,21 @@ func validateCheck(prefix string, check Check, add func(string, string)) {
 	hasMethod := check.Method != ""
 	hasPort := check.Port != 0
 	hasPath := check.Path != ""
+	hasScheme := check.Scheme != ""
 	hasExpect := len(check.Expect) > 0
 	hasSHA := check.SHA256 != ""
 
 	switch check.Kind {
 	case "systemd_active":
 		validateUnit(prefix+".unit", check.Unit, add)
-		if hasMethod || hasPort || hasPath || hasExpect || hasSHA {
+		if hasMethod || hasPort || hasPath || hasScheme || hasExpect || hasSHA {
 			add(prefix, "contains fields not allowed for systemd_active")
 		}
 	case "tcp_listen":
 		if check.Port < 1 || check.Port > 65535 {
 			add(prefix+".port", "must be between 1 and 65535")
 		}
-		if hasUnit || hasMethod || hasPath || hasExpect || hasSHA {
+		if hasUnit || hasMethod || hasPath || hasScheme || hasExpect || hasSHA {
 			add(prefix, "contains fields not allowed for tcp_listen")
 		}
 	case "http_get":
@@ -1186,6 +1213,9 @@ func validateCheck(prefix string, check Check, add func(string, string)) {
 		}
 		if check.Method != "" && check.Method != "GET" {
 			add(prefix+".method", "must be GET")
+		}
+		if check.Scheme != "" && check.Scheme != "http" && check.Scheme != "https" {
+			add(prefix+".scheme", "must be http or https")
 		}
 		validateHTTPPath(prefix+".path", check.Path, add)
 		if len(check.Expect) == 0 {
@@ -1204,11 +1234,11 @@ func validateCheck(prefix string, check Check, add func(string, string)) {
 		if !sha256Pattern.MatchString(check.SHA256) {
 			add(prefix+".sha256", "must be 64 lowercase hex characters")
 		}
-		if hasUnit || hasMethod || hasPort || hasExpect {
+		if hasUnit || hasMethod || hasPort || hasScheme || hasExpect {
 			add(prefix, "contains fields not allowed for file_sha256")
 		}
 	case "cluster_members":
-		if hasUnit || hasMethod || hasPort || hasPath || hasExpect || hasSHA {
+		if hasUnit || hasMethod || hasPort || hasPath || hasScheme || hasExpect || hasSHA {
 			add(prefix, "contains fields not allowed for cluster_members")
 		}
 	default:

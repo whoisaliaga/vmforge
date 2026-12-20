@@ -193,6 +193,9 @@ func validateRoleCheck(nodeName, roleName string, index int, check catalog.Check
 		if check.Method != "" && check.Method != "GET" {
 			return fmt.Errorf("%s: method %q must be GET", prefix, check.Method)
 		}
+		if check.Scheme != "" && check.Scheme != "http" && check.Scheme != "https" {
+			return fmt.Errorf("%s: scheme %q must be http or https", prefix, check.Scheme)
+		}
 		if !roleHTTPPathPattern.MatchString(check.Path) {
 			return fmt.Errorf("%s: path %q must match ^/[A-Za-z0-9._~%%/+-]*$", prefix, check.Path)
 		}
@@ -291,7 +294,14 @@ func evaluateRoleChecks(ctx context.Context, node NodeInput, resolved catalog.Re
 				Passed:   listening,
 			})
 		case "http_get":
-			command := fmt.Sprintf("curl -sS -o /dev/null -w '%%{http_code}' --max-time 5 http://127.0.0.1:%d%s", check.Port, check.Path)
+			scheme := check.Scheme
+			if scheme == "" {
+				scheme = "http"
+			}
+			command := fmt.Sprintf("curl -sS -o /dev/null -w '%%{http_code}' --max-time 5 %s://127.0.0.1:%d%s", scheme, check.Port, check.Path)
+			if scheme == "https" {
+				command = fmt.Sprintf("curl -k -sS -o /dev/null -w '%%{http_code}' --max-time 5 https://127.0.0.1:%d%s", check.Port, check.Path)
+			}
 			output, _, err := runProbeCommand(ctx, prober, command)
 			if err != nil {
 				return nil, fmt.Errorf("node %q role %q: observe HTTP %d%s: %w", node.Name, role.Role, check.Port, check.Path, err)
@@ -303,7 +313,7 @@ func evaluateRoleChecks(ctx context.Context, node NodeInput, resolved catalog.Re
 				observed = "no HTTP status"
 			}
 			checks = append(checks, Check{
-				ID:       prefix + "http." + strconv.Itoa(check.Port) + check.Path,
+				ID:       prefix + scheme + "." + strconv.Itoa(check.Port) + check.Path,
 				Kind:     "http_get",
 				Expected: "HTTP status in [" + joinHTTPStatuses(check.Expect) + "]",
 				Observed: observed,

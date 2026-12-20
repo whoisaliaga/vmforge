@@ -21,18 +21,29 @@ func TestExampleSpecsValidate(t *testing.T) {
 }
 
 func TestExampleTopologyValidatesThroughCLI(t *testing.T) {
-	path := filepath.Join("..", "..", "examples", "lab-exporters.yaml")
-	var stdout, stderr bytes.Buffer
-	gotCode := run([]string{"validate", path}, &stdout, &stderr)
-	if gotCode != 0 || stderr.String() != "" {
-		t.Fatalf("run(validate %s) = code %d, stderr %q; want 0 and empty stderr", path, gotCode, stderr.String())
+	tests := []struct {
+		name      string
+		fragments []string
+	}{
+		{name: "lab-exporters.yaml", fragments: []string{"lab-exporters", "nodes: 2", "networks: 1", "cpus: 2", "memory_mb: 2048"}},
+		{name: "web-docker-tls.yaml", fragments: []string{"web-docker-tls", "nodes: 1", "networks: 1", "cpus: 2", "memory_mb: 2048"}},
 	}
-	if !strings.HasPrefix(stdout.String(), "OK\n") {
-		t.Fatalf("validate topology stdout = %q, want leading OK", stdout.String())
-	}
-	for _, fragment := range []string{"lab-exporters", "nodes: 2", "networks: 1", "cpus: 2", "memory_mb: 2048"} {
-		if !strings.Contains(stdout.String(), fragment) {
-			t.Errorf("validate topology stdout = %q, want fragment %q", stdout.String(), fragment)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join("..", "..", "examples", tt.name)
+			var stdout, stderr bytes.Buffer
+			gotCode := run([]string{"validate", path}, &stdout, &stderr)
+			if gotCode != 0 || stderr.String() != "" {
+				t.Fatalf("run(validate %s) = code %d, stderr %q; want 0 and empty stderr", path, gotCode, stderr.String())
+			}
+			if !strings.HasPrefix(stdout.String(), "OK\n") {
+				t.Fatalf("validate topology stdout = %q, want leading OK", stdout.String())
+			}
+			for _, fragment := range tt.fragments {
+				if !strings.Contains(stdout.String(), fragment) {
+					t.Errorf("validate topology stdout = %q, want fragment %q", stdout.String(), fragment)
+				}
+			}
+		})
 	}
 }

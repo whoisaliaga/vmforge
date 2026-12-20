@@ -1,0 +1,46 @@
+role: nginx-tls
+version: 1
+tier: curated
+summary: Nginx HTTPS server on TCP 443 with a self-signed certificate
+params:
+  cn:
+    type: string
+    pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'
+    default: localhost
+packages:
+  - nginx
+actions:
+  - do: selfsigned_cert
+    cn_param: cn
+    cert: /etc/nginx/tls/server.crt
+    key: /etc/nginx/tls/server.key
+    days: 365
+  - do: write_template
+    template: nginx-tls.conf
+    dest: /etc/vmforge/staged/nginx.conf
+    mode: "0644"
+  - do: install_file
+    src: /etc/vmforge/staged/nginx.conf
+    dest: /etc/nginx/nginx.conf
+    mode: "0644"
+  - do: systemd_restart
+    unit: nginx.service
+  - do: systemd_enable
+    unit: nginx.service
+expose:
+  - port: 443
+    proto: tcp
+    name: https
+provides:
+  - name: web-https
+    via: https
+checks:
+  - kind: systemd_active
+    unit: nginx.service
+  - kind: tcp_listen
+    port: 443
+  - kind: http_get
+    scheme: https
+    port: 443
+    path: /
+    expect: [200]

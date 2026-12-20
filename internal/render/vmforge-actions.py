@@ -11,11 +11,14 @@ command is an argv list.
 selfsigned_cert overwrites existing cert/key paths only by generating into
 temporary files and replacing each destination atomically (os.replace); an
 existing file is left untouched if generation fails before the replacement.
+install_file copies a staged regular file into its final path atomically after
+packages are installed, rejecting missing, non-regular, or symlink sources.
 """
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -40,6 +43,10 @@ ACTION_FIELDS = {
     "fetch_file": (
         frozenset({"do", "url", "sha256", "dest", "mode"}),
         frozenset({"do", "url", "sha256", "dest", "mode"}),
+    ),
+    "install_file": (
+        frozenset({"do", "src", "dest", "mode"}),
+        frozenset({"do", "src", "dest", "mode"}),
     ),
     "selfsigned_cert": (
         frozenset({"do", "cn", "cert", "key", "days"}),
@@ -169,6 +176,10 @@ def validate_action(action):
     elif do == "fetch_file":
         validate_url(action["url"])
         _validate_sha256(action["sha256"])
+        check_path(action["dest"])
+        _validate_mode(action["mode"])
+    elif do == "install_file":
+        check_path(action["src"])
         check_path(action["dest"])
         _validate_mode(action["mode"])
     elif do == "selfsigned_cert":
@@ -346,6 +357,40 @@ def fetch_file(action):
             pass
 
 
+def install_file(action):
+    validate_action(action)
+    src = check_path(action["src"])
+    dest = check_path(action["dest"])
+    mode = action["mode"]
+    try:
+        source_stat = os.lstat(src)
+    except FileNotFoundError:
+        raise ActionError("source file not found: %s" % src)
+    if not stat.S_ISREG(source_stat.st_mode):
+        raise ActionError("source is not a regular file: %s" % src)
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    handle, temp_path = tempfile.mkstemp(prefix=".vmforge-install-", dir=parent)
+    try:
+        with os.fdopen(handle, "wb") as tmp:
+            with open(src, "rb") as source:
+                while True:
+                    chunk = source.read(1 << 20)
+                    if not chunk:
+                        break
+                    tmp.write(chunk)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.chmod(temp_path, int(mode, 8))
+        os.replace(temp_path, dest)
+        log("installed %s from %s (mode %s)" % (dest, src, mode))
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
+
+
 def selfsigned_cert(action):
     validate_action(action)
     cn = action["cn"]
@@ -416,6 +461,7 @@ def firewall_apply(action):
 HANDLERS = {
     "fetch_archive": fetch_archive,
     "fetch_file": fetch_file,
+    "install_file": install_file,
     "selfsigned_cert": selfsigned_cert,
     "systemd_enable": systemd_enable,
     "systemd_restart": systemd_restart,

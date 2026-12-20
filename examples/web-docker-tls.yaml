@@ -1,0 +1,12 @@
+name: web-docker-tls
+networks:
+  - name: lab
+    kind: isolated
+    cidr: 10.10.0.0/24
+nodes:
+  - name: web
+    roles:
+      - name: nginx-tls
+      - name: docker-host
+    resources: { cpus: 2, memory_mb: 2048, disk_gb: 8 }
+    networks: [lab]

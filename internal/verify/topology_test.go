@@ -114,6 +114,28 @@ func TestEvaluateTopologyRoleChecksPassAndExactCommands(t *testing.T) {
 	}
 }
 
+func TestEvaluateTopologyHTTPSGetCheckExactCommand(t *testing.T) {
+	role := roleWithChecks("nginx",
+		catalog.Check{Kind: "http_get", Scheme: "https", Port: 443, Path: "/", Expect: []int{200}},
+	)
+	const httpsCommand = "curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 https://127.0.0.1:443/"
+	prober := newTopologyProber(map[string]string{
+		httpsCommand: "200\n",
+	})
+	node := NodeInput{Name: "web", Spec: spec.VMSpec{}, Role: role}
+	checks, err := EvaluateTopology(context.Background(), []NodeInput{node}, map[string]Prober{"web": prober}, nil, nil)
+	if err != nil {
+		t.Fatalf("EvaluateTopology() error = %v", err)
+	}
+	check := findCheck(t, checks, "web/role.nginx.https.443/")
+	if !check.Passed || check.Observed != "200" {
+		t.Fatalf("https check = %#v, want passed observed 200", check)
+	}
+	if len(prober.commands) != 5 || prober.commands[4] != httpsCommand {
+		t.Fatalf("commands = %#v, want observe commands + exact %q", prober.commands, httpsCommand)
+	}
+}
+
 func TestEvaluateTopologyRoleChecksFail(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -199,6 +221,11 @@ func TestEvaluateTopologyRejectsInvalidInputBeforeAnyCommand(t *testing.T) {
 			name:      "invalid http port",
 			role:      roleWithChecks("web", catalog.Check{Kind: "http_get", Port: 70000, Path: "/health", Expect: []int{200}}),
 			wantError: "port",
+		},
+		{
+			name:      "invalid http scheme",
+			role:      roleWithChecks("web", catalog.Check{Kind: "http_get", Scheme: "ftp", Port: 443, Path: "/", Expect: []int{200}}),
+			wantError: "scheme",
 		},
 		{
 			name:      "invalid listener port",
