@@ -1,0 +1,40 @@
+role: prometheus
+version: 1
+tier: curated
+summary: Prometheus server scraping every node that provides metrics-endpoint
+sources:
+  - id: prometheus
+    kind: archive
+    url: https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+    sha256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+requires:
+  - metrics-endpoint
+actions:
+  - do: fetch_archive
+    source: prometheus
+    dest: /opt/prometheus
+    strip_components: 1
+  - do: write_template
+    template: prometheus.yml
+    dest: /etc/prometheus/prometheus.yml
+  - do: write_template
+    template: prometheus.service
+    dest: /etc/systemd/system/prometheus.service
+  - do: systemd_enable
+    unit: prometheus.service
+expose:
+  - port: 9090
+    proto: tcp
+    name: web
+provides:
+  - name: prometheus-ui
+    via: web
+checks:
+  - kind: systemd_active
+    unit: prometheus.service
+  - kind: tcp_listen
+    port: 9090
+  - kind: http_get
+    port: 9090
+    path: /-/ready
+    expect: [200]

@@ -95,6 +95,7 @@ El catálogo curado embebido incluye estos roles T1:
 | Rol | Paquetes | Puertos | Qué hace |
 | --- | --- | --- | --- |
 | `node-exporter` | — | `9100/tcp` | Exportador de métricas de Prometheus; `provides: metrics-endpoint`. |
+| `prometheus` | — | `9090/tcp` (`web`) | Servidor Prometheus pinneado (v3.17.0, sha256 verificado) que scrapea cada `ip:puerto` de los nodos que proveen `metrics-endpoint` cada 15 s (`job_name: vmforge`), con `/-/ready` como check; `requires: metrics-endpoint` y `provides: prometheus-ui`. |
 | `nginx-tls` | `nginx` | `443/tcp` (`https`) | Nginx con certificado autofirmado (`cn`, por defecto `localhost`), respuesta 200 sobre TLS y **sin** escuchar en el puerto 80; `provides: web-https`. |
 | `docker-host` | `docker.io` | — | Motor Docker habilitado (`docker.service`). |
 
@@ -173,7 +174,7 @@ Flags disponibles:
 
 ### Topologías multi-VM (v2)
 
-Una topología declara redes aisladas y nodos que usan roles del catálogo curado. Cada nodo se expande con IPs estáticas y MACs deterministas; `count` replica un nodo como `<nombre>-1`, `<nombre>-2`, etc. El ejemplo completo [`examples/lab-exporters.yaml`](examples/lab-exporters.yaml) despliega dos `node-exporter` en la red `lab`. El ejemplo [`examples/web-docker-tls.yaml`](examples/web-docker-tls.yaml) reproduce el pedido original del usuario («Servidor Ubuntu con Nginx, Docker, usuario deploy con SSH solo por llave y firewall que solo permita 22 y 443») y ahora **pasa** la verificación viva y as-built: un nodo `web` con los roles `nginx-tls` y `docker-host`, HTTPS autofirmado en 443, Docker activo y firewall que solo permite 22 y 443 (nada escucha en 80):
+Una topología declara redes aisladas y nodos que usan roles del catálogo curado. Cada nodo se expande con IPs estáticas y MACs deterministas; `count` replica un nodo como `<nombre>-1`, `<nombre>-2`, etc. El ejemplo completo [`examples/lab-exporters.yaml`](examples/lab-exporters.yaml) despliega dos `node-exporter` en la red `lab`. El ejemplo [`examples/web-docker-tls.yaml`](examples/web-docker-tls.yaml) reproduce el pedido original del usuario («Servidor Ubuntu con Nginx, Docker, usuario deploy con SSH solo por llave y firewall que solo permita 22 y 443») y ahora **pasa** la verificación viva y as-built: un nodo `web` con los roles `nginx-tls` y `docker-host`, HTTPS autofirmado en 443, Docker activo y firewall que solo permite 22 y 443 (nada escucha en 80). El ejemplo [`examples/lab-monitoring.yaml`](examples/lab-monitoring.yaml) despliega dos `node-exporter` y un nodo `prometheus` en la red `lab`: el rol `prometheus` (`requires: metrics-endpoint`) genera su `prometheus.yml` con los `ip:9100` de los dos exportadores y el verificador añade los checks `reach.prometheus->exporter-1:tcp/9100` y `reach.prometheus->exporter-2:tcp/9100`. Configuración de ejemplo:
 
 ```yaml
 name: lab-exporters

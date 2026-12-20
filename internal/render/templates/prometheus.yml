@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: vmforge
+    static_configs:
+      - targets:
+{{ range index .Providers "metrics-endpoint" }}        - {{ .IP }}:{{ .Port }}
+{{ end }}
