@@ -28,6 +28,16 @@ En topologías el mismo defecto apareció como archivos de 0 bytes extraídos po
    viva y la imagen entregada), tanto en v1 como en topologías. Costo estimado: ~25 s más por VM (un segundo
    arranque), a medir. El manifest registra los checks as-built por separado de los de la VM viva.
 
+## Evidencia del punto 3 (implementado y verificado con VMs reales)
+
+- Costo medido del arranque extra: **13–16 s por VM** (v1: 36 → ~53 s con la verificación completa; nginx: 51 → ~70 s; 3 VMs:
+  as-built de 39 s para los tres nodos).
+- Prueba de mutación (repetida por el parent): con el `sync` neutralizado en una copia, **el propio `build` devuelve
+  `Verified=false`** y lista `pkg.nginx` (not installed), `svc.nginx.service` (inactive), `fw.default_deny` y
+  `port.tcp/80.listen`. La garantía vive ahora dentro del build.
+- Defecto corregido en la misma tarea: el veredicto `as_built_verified` usaba `omitempty` y un `false` no se escribía, lo
+  que lo hacía indistinguible de «no se ejecutó»; ahora se escribe siempre (test RED→GREEN).
+
 ## Consecuencias
 
 - Una regresión de persistencia ya no pasa inadvertida: el test `TestSmokePackagesDurable`

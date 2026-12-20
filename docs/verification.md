@@ -107,8 +107,9 @@ al LLM** (ADR-0006). Requiere la imagen y la spec registradas.
 
 Observa la imagen **tal como se entregó** (ADR-0032): arranca un overlay nuevo con un seed de solo acceso (usuarios,
 clave nueva, red e intérprete); **no** reinstala paquetes ni vuelve a aplicar el firewall. Lo que no quedó
-persistido en la imagen aparece como check fallido. Un build verifica la VM viva; la imagen final se comprueba con
-`verify` (ver el punto 3 pendiente del ADR-0032).
+persistido en la imagen aparece como check fallido. Desde el ADR-0032 (punto 3) **todo build termina con ese mismo
+arranque as-built** de la imagen aplanada y `verified` exige ambos resultados (VM viva y imagen entregada); el manifest
+guarda los checks as-built aparte (`as_built_checks`, `as_built_verified`).
 
 ## 8. Extensión v2: roles, topologías y checks entre nodos
 
