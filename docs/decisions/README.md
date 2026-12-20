@@ -38,6 +38,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | aceptada (V5/V8b) |
 | [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | aceptada (V8a/V8b) |
 | [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | aceptada (V9) |
+| [0033](0033-verificacion-robusta-disco-puertos-estabilidad.md) | Verificación robusta: disco real, puertos sin colisión y listeners estables | aceptada |
 | [0032](0032-durabilidad-y-verificacion-as-built.md) | Imágenes entregadas: `sync` y verificación «tal como salió» | aceptada (1-3; el 3 decidido por el usuario) |
 
 ## Cómo leer un ADR
