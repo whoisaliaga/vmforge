@@ -38,7 +38,12 @@ type renderedAction struct {
 	URL             string                 `json:"url"`
 	SHA256          string                 `json:"sha256"`
 	Dest            string                 `json:"dest"`
+	Mode            string                 `json:"mode"`
 	StripComponents int                    `json:"strip_components"`
+	CN              string                 `json:"cn"`
+	Cert            string                 `json:"cert"`
+	Key             string                 `json:"key"`
+	Days            int                    `json:"days"`
 	Unit            string                 `json:"unit"`
 	Default         string                 `json:"default"`
 	Allow           []renderedFirewallRule `json:"allow"`

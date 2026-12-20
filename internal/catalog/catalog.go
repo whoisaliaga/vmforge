@@ -27,14 +27,16 @@ const (
 )
 
 var (
-	roleNamePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
-	packagePattern    = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
-	destPattern       = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
-	unitPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
-	userNamePattern   = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$`)
-	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	commitPattern     = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
-	templateIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	roleNamePattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
+	packagePattern     = regexp.MustCompile(`^[a-z0-9.+_-]+$`)
+	destPattern        = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
+	unitPattern        = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
+	userNamePattern    = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$`)
+	sha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitPattern      = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	templateIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	cnPattern          = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	allowedActionModes = map[string]struct{}{"0644": {}, "0755": {}, "0600": {}, "0640": {}}
 )
 
 // ValidationError identifies one invalid field in a role.
@@ -102,9 +104,14 @@ type Action struct {
 	Do              string `yaml:"do" json:"do"`
 	Source          string `yaml:"source,omitempty" json:"source,omitempty"`
 	Dest            string `yaml:"dest,omitempty" json:"dest,omitempty"`
+	Mode            string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	StripComponents int    `yaml:"strip_components,omitempty" json:"strip_components,omitempty"`
 	Template        string `yaml:"template,omitempty" json:"template,omitempty"`
 	Unit            string `yaml:"unit,omitempty" json:"unit,omitempty"`
+	CN              string `yaml:"cn,omitempty" json:"cn,omitempty"`
+	Cert            string `yaml:"cert,omitempty" json:"cert,omitempty"`
+	Key             string `yaml:"key,omitempty" json:"key,omitempty"`
+	Days            int    `yaml:"days,omitempty" json:"days,omitempty"`
 	Name            string `yaml:"name,omitempty" json:"name,omitempty"`
 	Port            int    `yaml:"port,omitempty" json:"port,omitempty"`
 	Proto           string `yaml:"proto,omitempty" json:"proto,omitempty"`
@@ -572,8 +579,20 @@ func validateRole(role Role, allowedHosts map[string]struct{}) []ValidationError
 		validateSource(prefix, source, allowedHosts, add)
 	}
 
+	fileSourcesReferenced := make(map[string]struct{})
 	for i, action := range role.Actions {
 		validateAction(fmt.Sprintf("actions[%d]", i), action, sourceKinds, add)
+		if action.Do == "fetch_file" && action.Source != "" {
+			fileSourcesReferenced[action.Source] = struct{}{}
+		}
+	}
+	for i, source := range role.Sources {
+		if source.Kind != "file" {
+			continue
+		}
+		if _, referenced := fileSourcesReferenced[source.ID]; !referenced {
+			add(fmt.Sprintf("sources[%d].id", i), "file source must be referenced by a fetch_file action")
+		}
 	}
 
 	exposeNames := make(map[string]struct{}, len(role.Expose))
@@ -736,8 +755,8 @@ func intRangeMessage(min, max *int) string {
 }
 
 func validateSource(prefix string, source Source, allowedHosts map[string]struct{}, add func(string, string)) {
-	if source.Kind != "archive" && source.Kind != "git" && source.Kind != "apt_repo" {
-		add(prefix+".kind", "must be archive, git or apt_repo")
+	if source.Kind != "archive" && source.Kind != "file" && source.Kind != "git" && source.Kind != "apt_repo" {
+		add(prefix+".kind", "must be archive, file, git or apt_repo")
 	}
 
 	if source.URL == "" {
@@ -769,6 +788,16 @@ func validateSource(prefix string, source Source, allowedHosts map[string]struct
 		}
 		if source.Fingerprint != "" {
 			add(prefix+".fingerprint", "not allowed for archive sources")
+		}
+	case "file":
+		if !sha256Pattern.MatchString(source.SHA256) {
+			add(prefix+".sha256", "must be 64 lowercase hex characters")
+		}
+		if source.Commit != "" {
+			add(prefix+".commit", "not allowed for file sources")
+		}
+		if source.Fingerprint != "" {
+			add(prefix+".fingerprint", "not allowed for file sources")
 		}
 	case "git":
 		if !commitPattern.MatchString(source.Commit) {
@@ -803,12 +832,37 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 		}
 		rejectFields(prefix, []bool{
 			action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+		}, add)
+	case "fetch_file":
+		validateSourceReference(prefix+".source", action.Source, "file", sourceKinds, add)
+		validateDest(prefix+".dest", action.Dest, add)
+		if _, allowed := allowedActionModes[action.Mode]; !allowed {
+			add(prefix+".mode", "must be one of 0640, 0600, 0644, 0755")
+		}
+		rejectFields(prefix, []bool{
+			action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+		}, add)
+	case "selfsigned_cert":
+		if !cnPattern.MatchString(action.CN) {
+			add(prefix+".cn", `must match ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+		}
+		validateDest(prefix+".cert", action.Cert, add)
+		validateDest(prefix+".key", action.Key, add)
+		if action.Days < 1 || action.Days > 3650 {
+			add(prefix+".days", "must be between 1 and 3650")
+		}
+		rejectFields(prefix, []bool{
+			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "",
+			action.Name != "", action.Port != 0, action.Proto != "", action.Mode != "",
 		}, add)
 	case "git_checkout":
 		validateSourceReference(prefix+".source", action.Source, "git", sourceKinds, add)
 		validateDest(prefix+".dest", action.Dest, add)
 		rejectFields(prefix, []bool{
 			action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "write_template":
 		if action.Template == "" {
@@ -819,11 +873,19 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 		validateDest(prefix+".dest", action.Dest, add)
 		rejectFields(prefix, []bool{
 			action.Source != "", action.StripComponents != 0, action.Unit != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "systemd_enable":
 		validateUnit(prefix+".unit", action.Unit, add)
 		rejectFields(prefix, []bool{
 			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
+		}, add)
+	case "systemd_restart":
+		validateUnit(prefix+".unit", action.Unit, add)
+		rejectFields(prefix, []bool{
+			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Name != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "user_create":
 		if !userNamePattern.MatchString(action.Name) {
@@ -831,6 +893,7 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 		}
 		rejectFields(prefix, []bool{
 			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Port != 0, action.Proto != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	case "firewall_allow":
 		if action.Port < 1 || action.Port > 65535 {
@@ -841,6 +904,7 @@ func validateAction(prefix string, action Action, sourceKinds map[string]string,
 		}
 		rejectFields(prefix, []bool{
 			action.Source != "", action.Dest != "", action.StripComponents != 0, action.Template != "", action.Unit != "", action.Name != "",
+			action.Mode != "", action.CN != "", action.Cert != "", action.Key != "", action.Days != 0,
 		}, add)
 	default:
 		add(prefix+".do", fmt.Sprintf("unknown action %q", action.Do))

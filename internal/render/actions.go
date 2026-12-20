@@ -36,8 +36,10 @@ var (
 	actionPathPattern   = regexp.MustCompile(`^/[A-Za-z0-9._/+-]{1,200}$`)
 	actionSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	actionUnitPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,99}\.service$`)
+	actionCNPattern     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	templateIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	allowedActionHosts  = map[string]struct{}{"github.com": {}}
+	allowedActionModes  = map[string]struct{}{"0644": {}, "0755": {}, "0600": {}, "0640": {}}
 )
 
 // Action is one typed runtime action executed by the embedded interpreter.
@@ -56,6 +58,34 @@ type FetchArchive struct {
 
 func (FetchArchive) isAction() {}
 
+// FetchFile downloads a pinned file, verifies its sha256, and atomically
+// installs it at Dest with Mode (one of 0644, 0755, 0600, 0640). An existing
+// Dest is replaced atomically only after the hash matches; a failure leaves
+// nothing at Dest.
+type FetchFile struct {
+	Do     string `json:"do"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	Dest   string `json:"dest"`
+	Mode   string `json:"mode"`
+}
+
+func (FetchFile) isAction() {}
+
+// SelfSignedCert generates a self-signed certificate and private key with
+// OpenSSL. The key ends with mode 0600 (created under a restrictive umask)
+// and the certificate with mode 0644. Existing files are overwritten only by
+// atomically replacing each destination.
+type SelfSignedCert struct {
+	Do   string `json:"do"`
+	CN   string `json:"cn"`
+	Cert string `json:"cert"`
+	Key  string `json:"key"`
+	Days int    `json:"days"`
+}
+
+func (SelfSignedCert) isAction() {}
+
 // SystemdEnable reloads systemd and enables a unit now.
 type SystemdEnable struct {
 	Do   string `json:"do"`
@@ -63,6 +93,14 @@ type SystemdEnable struct {
 }
 
 func (SystemdEnable) isAction() {}
+
+// SystemdRestart reloads systemd and restarts a unit.
+type SystemdRestart struct {
+	Do   string `json:"do"`
+	Unit string `json:"unit"`
+}
+
+func (SystemdRestart) isAction() {}
 
 // FirewallRule permits one TCP or UDP port.
 type FirewallRule struct {
@@ -146,9 +184,51 @@ func validateAction(action Action) error {
 			return fmt.Errorf("strip_components: must be between 0 and 3")
 		}
 		return nil
+	case FetchFile:
+		if typed.Do != "fetch_file" {
+			return fmt.Errorf("do: must be fetch_file")
+		}
+		if err := validateActionURL(typed.URL); err != nil {
+			return err
+		}
+		if !actionSHA256Pattern.MatchString(typed.SHA256) {
+			return fmt.Errorf("sha256: must be 64 lowercase hex characters")
+		}
+		if err := validateActionPathField("dest", typed.Dest); err != nil {
+			return err
+		}
+		if _, allowed := allowedActionModes[typed.Mode]; !allowed {
+			return fmt.Errorf("mode: must be one of 0640, 0600, 0644, 0755")
+		}
+		return nil
+	case SelfSignedCert:
+		if typed.Do != "selfsigned_cert" {
+			return fmt.Errorf("do: must be selfsigned_cert")
+		}
+		if !actionCNPattern.MatchString(typed.CN) {
+			return fmt.Errorf("cn: must match ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+		}
+		if err := validateActionPathField("cert", typed.Cert); err != nil {
+			return err
+		}
+		if err := validateActionPathField("key", typed.Key); err != nil {
+			return err
+		}
+		if typed.Days < 1 || typed.Days > 3650 {
+			return fmt.Errorf("days: must be between 1 and 3650")
+		}
+		return nil
 	case SystemdEnable:
 		if typed.Do != "systemd_enable" {
 			return fmt.Errorf("do: must be systemd_enable")
+		}
+		if err := validateActionUnit(typed.Unit); err != nil {
+			return err
+		}
+		return nil
+	case SystemdRestart:
+		if typed.Do != "systemd_restart" {
+			return fmt.Errorf("do: must be systemd_restart")
 		}
 		if err := validateActionUnit(typed.Unit); err != nil {
 			return err
@@ -177,6 +257,11 @@ func validateAction(action Action) error {
 }
 
 func validateActionURL(raw string) error {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] <= 0x20 || raw[i] == 0x7f {
+			return fmt.Errorf("url: must not contain whitespace or control characters")
+		}
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("url: must be a valid URL: %v", err)
@@ -198,12 +283,16 @@ func validateActionURL(raw string) error {
 }
 
 func validateActionPath(path string) error {
+	return validateActionPathField("dest", path)
+}
+
+func validateActionPathField(field, path string) error {
 	if !actionPathPattern.MatchString(path) {
-		return fmt.Errorf("dest: must match ^/[A-Za-z0-9._/+-]{1,200}$")
+		return fmt.Errorf("%s: must match ^/[A-Za-z0-9._/+-]{1,200}$", field)
 	}
 	for _, segment := range strings.Split(path, "/") {
 		if segment == ".." {
-			return fmt.Errorf("dest: must not contain a .. segment")
+			return fmt.Errorf("%s: must not contain a .. segment", field)
 		}
 	}
 	return nil
@@ -278,8 +367,45 @@ func FromRole(resolved catalog.ResolvedRole, templates fs.FS) (RoleArtifacts, er
 				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
 			}
 			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "fetch_file":
+			source, exists := sources[action.Source]
+			if !exists {
+				return RoleArtifacts{}, fmt.Errorf("%s: unknown source %q", prefix, action.Source)
+			}
+			if source.Kind != "file" {
+				return RoleArtifacts{}, fmt.Errorf("%s: source %q must be of kind file", prefix, action.Source)
+			}
+			runtimeAction := FetchFile{
+				Do:     "fetch_file",
+				URL:    source.URL,
+				SHA256: source.SHA256,
+				Dest:   action.Dest,
+				Mode:   action.Mode,
+			}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "selfsigned_cert":
+			runtimeAction := SelfSignedCert{
+				Do:   "selfsigned_cert",
+				CN:   action.CN,
+				Cert: action.Cert,
+				Key:  action.Key,
+				Days: action.Days,
+			}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
 		case "systemd_enable":
 			runtimeAction := SystemdEnable{Do: "systemd_enable", Unit: action.Unit}
+			if err := validateAction(runtimeAction); err != nil {
+				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
+			}
+			artifacts.Actions = append(artifacts.Actions, runtimeAction)
+		case "systemd_restart":
+			runtimeAction := SystemdRestart{Do: "systemd_restart", Unit: action.Unit}
 			if err := validateAction(runtimeAction); err != nil {
 				return RoleArtifacts{}, fmt.Errorf("%s: %w", prefix, err)
 			}

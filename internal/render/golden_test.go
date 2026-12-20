@@ -11,7 +11,8 @@ import (
 // TestRenderV1ByteIdentical pins the exact v1 seed output so multi-NIC and role
 // support cannot change the bytes rendered when ExtraNICs and Role are empty.
 // The user-data hash includes the embedded actions interpreter, whose unit regex
-// was hardened in V8b to reject leading punctuation.
+// was hardened in V8b to reject leading punctuation and which gained fetch_file,
+// selfsigned_cert and systemd_restart in V10a-1.
 func TestRenderV1ByteIdentical(t *testing.T) {
 	seed, err := render.Render(validVMSpec(), validOptions())
 	if err != nil {
@@ -22,7 +23,7 @@ func TestRenderV1ByteIdentical(t *testing.T) {
 		return hex.EncodeToString(hash[:])
 	}
 	want := map[string]string{
-		"user-data":      "3facac4b2c34b1c52de46bfbb8e18ed40be1c066fe2796226091884a16214276",
+		"user-data":      "332a10e0190d86b8b0a52e57ef955d4f01435a507d6edffe260afc2982d0bc50",
 		"meta-data":      "de18c1eb0897052aca3fb954b0d9c7d8414bc1106ea292cd7d754db3be381e35",
 		"network-config": "5af4876bcfd85e0ad3be9f4427a663c8e31dce0e3dbb5be23d2533553a2f6efb",
 	}

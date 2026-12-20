@@ -7,6 +7,10 @@ non-zero. Success writes /var/lib/vmforge/actions.ok.
 
 Python 3 standard library only. No shell is ever invoked: every external
 command is an argv list.
+
+selfsigned_cert overwrites existing cert/key paths only by generating into
+temporary files and replacing each destination atomically (os.replace); an
+existing file is left untouched if generation fails before the replacement.
 """
 import hashlib
 import json
@@ -23,7 +27,9 @@ STATE = "/var/lib/vmforge"
 RE_PATH = re.compile(r"^/[A-Za-z0-9._/+-]{1,200}$")
 RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RE_UNIT = re.compile(r"^[a-z0-9][a-z0-9@._-]{0,99}\.service$")
+RE_CN = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 ALLOWED_HOSTS = frozenset({"github.com"})  # defence in depth; integrity comes from the sha256 pin
+ALLOWED_MODES = frozenset({"0644", "0755", "0600", "0640"})
 
 # action name -> (allowed fields, required fields)
 ACTION_FIELDS = {
@@ -31,7 +37,19 @@ ACTION_FIELDS = {
         frozenset({"do", "url", "sha256", "dest", "strip_components"}),
         frozenset({"do", "url", "sha256", "dest"}),
     ),
+    "fetch_file": (
+        frozenset({"do", "url", "sha256", "dest", "mode"}),
+        frozenset({"do", "url", "sha256", "dest", "mode"}),
+    ),
+    "selfsigned_cert": (
+        frozenset({"do", "cn", "cert", "key", "days"}),
+        frozenset({"do", "cn", "cert", "key", "days"}),
+    ),
     "systemd_enable": (
+        frozenset({"do", "unit"}),
+        frozenset({"do", "unit"}),
+    ),
+    "systemd_restart": (
         frozenset({"do", "unit"}),
         frozenset({"do", "unit"}),
     ),
@@ -56,7 +74,7 @@ def _is_int(value):
 
 
 def check_path(p):
-    if not isinstance(p, str) or not RE_PATH.match(p):
+    if not isinstance(p, str) or not RE_PATH.fullmatch(p):
         raise ActionError("invalid path: %r" % (p,))
     if ".." in p.split("/"):
         raise ActionError("invalid path: %r" % (p,))
@@ -65,6 +83,8 @@ def check_path(p):
 
 def validate_url(url):
     if not isinstance(url, str):
+        raise ActionError("invalid url: %r" % (url,))
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
         raise ActionError("invalid url: %r" % (url,))
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https":
@@ -78,15 +98,33 @@ def validate_url(url):
 
 
 def validate_unit(unit):
-    if not isinstance(unit, str) or not RE_UNIT.match(unit):
+    if not isinstance(unit, str) or not RE_UNIT.fullmatch(unit):
         raise ActionError("invalid unit: %r" % (unit,))
     return unit
 
 
 def _validate_sha256(sha):
-    if not isinstance(sha, str) or not RE_SHA256.match(sha):
+    if not isinstance(sha, str) or not RE_SHA256.fullmatch(sha):
         raise ActionError("invalid sha256: %r" % (sha,))
     return sha
+
+
+def _validate_mode(mode):
+    if not isinstance(mode, str) or mode not in ALLOWED_MODES:
+        raise ActionError("mode must be one of 0640, 0600, 0644, 0755: %r" % (mode,))
+    return mode
+
+
+def _validate_cn(cn):
+    if not isinstance(cn, str) or not RE_CN.fullmatch(cn):
+        raise ActionError("invalid cn: %r" % (cn,))
+    return cn
+
+
+def _validate_days(days):
+    if not _is_int(days) or not 1 <= days <= 3650:
+        raise ActionError("days must be an integer between 1 and 3650: %r" % (days,))
+    return days
 
 
 def _validate_firewall_rule(rule):
@@ -128,7 +166,19 @@ def validate_action(action):
         strip = action.get("strip_components", 0)
         if not _is_int(strip) or not 0 <= strip <= 3:
             raise ActionError("strip_components must be an integer between 0 and 3")
+    elif do == "fetch_file":
+        validate_url(action["url"])
+        _validate_sha256(action["sha256"])
+        check_path(action["dest"])
+        _validate_mode(action["mode"])
+    elif do == "selfsigned_cert":
+        _validate_cn(action["cn"])
+        check_path(action["cert"])
+        check_path(action["key"])
+        _validate_days(action["days"])
     elif do == "systemd_enable":
+        validate_unit(action["unit"])
+    elif do == "systemd_restart":
         validate_unit(action["unit"])
     elif do == "firewall_apply":
         default = action["default"]
@@ -263,12 +313,93 @@ def fetch_archive(action):
             pass
 
 
+def fetch_file(action):
+    validate_action(action)
+    url = action["url"]
+    sha = action["sha256"]
+    dest = check_path(action["dest"])
+    mode = action["mode"]
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    handle, temp_path = tempfile.mkstemp(prefix=".vmforge-fetch-", dir=parent)
+    try:
+        with os.fdopen(handle, "wb") as tmp:
+            with urllib.request.urlopen(url, timeout=90) as response:  # follows redirects
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    tmp.write(chunk)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        # Verify before touching dest; the final rename is atomic in the
+        # destination directory so a failure never leaves a partial dest file.
+        verify_sha256(temp_path, sha)
+        os.chmod(temp_path, int(mode, 8))
+        os.replace(temp_path, dest)
+        log("sha256 verified for %s" % url)
+        log("installed %s (mode %s)" % (dest, mode))
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
+
+
+def selfsigned_cert(action):
+    validate_action(action)
+    cn = action["cn"]
+    cert = check_path(action["cert"])
+    key = check_path(action["key"])
+    days = action["days"]
+    cert_dir = os.path.dirname(cert)
+    key_dir = os.path.dirname(key)
+    os.makedirs(cert_dir, exist_ok=True)
+    os.makedirs(key_dir, exist_ok=True)
+    cert_fd, cert_tmp = tempfile.mkstemp(prefix=".vmforge-cert-", dir=cert_dir)
+    os.close(cert_fd)
+    key_fd, key_tmp = tempfile.mkstemp(prefix=".vmforge-key-", dir=key_dir)
+    os.close(key_fd)
+    try:
+        # Keep a restrictive umask so openssl can never create a world-readable
+        # key, even briefly; mkstemp files are already 0600.
+        previous_umask = os.umask(0o077)
+        try:
+            run_command([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", key_tmp, "-out", cert_tmp, "-days", str(days),
+                "-subj", "/CN=" + cn,
+            ])
+        finally:
+            os.umask(previous_umask)
+        os.chmod(key_tmp, 0o600)
+        os.chmod(cert_tmp, 0o644)
+        # Overwrite is allowed only by atomic replacement of each destination.
+        os.replace(key_tmp, key)
+        os.replace(cert_tmp, cert)
+        log("self-signed certificate for %s installed at %s" % (cn, cert))
+    finally:
+        for path in (key_tmp, cert_tmp):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+
+
 def systemd_enable(action):
     validate_action(action)
     unit = action["unit"]
     run_command(["systemctl", "daemon-reload"])
     run_command(["systemctl", "enable", "--now", unit])
     log("enabled %s" % unit)
+
+
+def systemd_restart(action):
+    validate_action(action)
+    unit = action["unit"]
+    run_command(["systemctl", "daemon-reload"])
+    run_command(["systemctl", "restart", unit])
+    log("restarted %s" % unit)
 
 
 def firewall_apply(action):
@@ -284,7 +415,10 @@ def firewall_apply(action):
 
 HANDLERS = {
     "fetch_archive": fetch_archive,
+    "fetch_file": fetch_file,
+    "selfsigned_cert": selfsigned_cert,
     "systemd_enable": systemd_enable,
+    "systemd_restart": systemd_restart,
     "firewall_apply": firewall_apply,
 }
 

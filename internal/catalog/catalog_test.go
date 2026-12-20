@@ -722,6 +722,274 @@ func TestDefaultCatalogContainsNodeExporter(t *testing.T) {
 	}
 }
 
+const newActionsRoleYAML = `role: new-actions
+version: 1
+tier: curated
+summary: New typed actions role
+sources:
+  - id: checksums
+    kind: file
+    url: https://github.com/prometheus/node_exporter/releases/download/v1.8.2/sha256sums.txt
+    sha256: ` + sourceSHA + `
+  - id: app
+    kind: archive
+    url: https://github.com/example/app/releases/download/v1.0.0/app.tar.gz
+    sha256: ` + otherSHA + `
+actions:
+  - do: fetch_file
+    source: checksums
+    dest: /opt/probe/sha256sums.txt
+    mode: "0644"
+  - do: selfsigned_cert
+    cn: probe.lab
+    cert: /etc/vmforge/probe.crt
+    key: /etc/vmforge/probe.key
+    days: 30
+  - do: fetch_archive
+    source: app
+    dest: /opt/app
+    strip_components: 1
+  - do: systemd_restart
+    unit: app.service
+`
+
+func TestLoadNewActionsSupported(t *testing.T) {
+	cat, err := loadRole(t, newActionsRoleYAML)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	role, ok := cat.Get("new-actions")
+	if !ok {
+		t.Fatal("Get(new-actions) failed")
+	}
+	if len(role.Sources) != 2 || role.Sources[0].Kind != "file" || role.Sources[0].SHA256 != sourceSHA {
+		t.Fatalf("sources = %#v", role.Sources)
+	}
+	if len(role.Actions) != 4 {
+		t.Fatalf("actions = %#v, want 4", role.Actions)
+	}
+	if got := role.Actions[0]; got.Do != "fetch_file" || got.Source != "checksums" || got.Dest != "/opt/probe/sha256sums.txt" || got.Mode != "0644" {
+		t.Errorf("fetch_file action = %#v", got)
+	}
+	if got := role.Actions[1]; got.Do != "selfsigned_cert" || got.CN != "probe.lab" || got.Cert != "/etc/vmforge/probe.crt" || got.Key != "/etc/vmforge/probe.key" || got.Days != 30 {
+		t.Errorf("selfsigned_cert action = %#v", got)
+	}
+	if got := role.Actions[3]; got.Do != "systemd_restart" || got.Unit != "app.service" {
+		t.Errorf("systemd_restart action = %#v", got)
+	}
+	for _, mode := range []string{"0644", "0755", "0600", "0640"} {
+		input := replaceOnce(t, newActionsRoleYAML, `mode: "0644"`, `mode: "`+mode+`"`)
+		if _, err := loadRole(t, input); err != nil {
+			t.Errorf("Load() rejected valid fetch_file mode %q: %v", mode, err)
+		}
+	}
+	wantSummary := strings.Join([]string{
+		"role new-actions (version 1)",
+		"summary: New typed actions role",
+		"params: none",
+		"provides: none",
+		"requires: none",
+		"expose: none",
+		"",
+	}, "\n")
+	if got := cat.Summary(); got != wantSummary {
+		t.Errorf("Summary() =\n%s\nwant:\n%s", got, wantSummary)
+	}
+}
+
+func TestLoadNewActionsValidationRules(t *testing.T) {
+	tests := []struct {
+		name        string
+		mutate      func(*testing.T, string) string
+		wantField   string
+		wantMessage string
+	}{
+		{
+			name: "file source bad sha",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "sha256: "+sourceSHA, "sha256: "+strings.ToUpper(sourceSHA))
+			},
+			wantField:   "sources[0].sha256",
+			wantMessage: "64 lowercase hex",
+		},
+		{
+			name: "file source commit not allowed",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    sha256: "+sourceSHA+"\n", "    sha256: "+sourceSHA+"\n    commit: "+strings.Repeat("a", 40)+"\n")
+			},
+			wantField:   "sources[0].commit",
+			wantMessage: "not allowed",
+		},
+		{
+			name: "file source fingerprint not allowed",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    sha256: "+sourceSHA+"\n", "    sha256: "+sourceSHA+"\n    fingerprint: abc\n")
+			},
+			wantField:   "sources[0].fingerprint",
+			wantMessage: "not allowed",
+		},
+		{
+			name: "file source must be referenced by fetch_file",
+			mutate: func(t *testing.T, y string) string {
+				block := "  - do: fetch_file\n    source: checksums\n    dest: /opt/probe/sha256sums.txt\n    mode: \"0644\"\n"
+				return replaceOnce(t, y, block, "")
+			},
+			wantField:   "sources[0].id",
+			wantMessage: "referenced by a fetch_file",
+		},
+		{
+			name: "fetch_file wrong source kind",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "source: checksums", "source: app")
+			},
+			wantField:   "actions[0].source",
+			wantMessage: "kind file",
+		},
+		{
+			name: "fetch_file unknown source",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "source: checksums", "source: missing")
+			},
+			wantField:   "actions[0].source",
+			wantMessage: "unknown source",
+		},
+		{
+			name: "fetch_archive wrong source kind",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "source: app", "source: checksums")
+			},
+			wantField:   "actions[2].source",
+			wantMessage: "kind archive",
+		},
+		{
+			name: "fetch_file relative dest",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "dest: /opt/probe/sha256sums.txt", "dest: opt/probe/sha256sums.txt")
+			},
+			wantField:   "actions[0].dest",
+			wantMessage: "must match",
+		},
+		{
+			name: "fetch_file traversal dest",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "dest: /opt/probe/sha256sums.txt", "dest: /opt/../etc")
+			},
+			wantField:   "actions[0].dest",
+			wantMessage: "..",
+		},
+		{
+			name: "fetch_file bad mode",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, `mode: "0644"`, `mode: "0777"`)
+			},
+			wantField:   "actions[0].mode",
+			wantMessage: "must be one of",
+		},
+		{
+			name: "fetch_file rejects strip_components",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    mode: \"0644\"\n", "    mode: \"0644\"\n    strip_components: 1\n")
+			},
+			wantField:   "actions[0]",
+			wantMessage: "not allowed",
+		},
+		{
+			name: "selfsigned bad cn",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "cn: probe.lab", "cn: -probe.lab")
+			},
+			wantField:   "actions[1].cn",
+			wantMessage: "must match",
+		},
+		{
+			name: "selfsigned days low",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "days: 30", "days: 0")
+			},
+			wantField:   "actions[1].days",
+			wantMessage: "between 1 and 3650",
+		},
+		{
+			name: "selfsigned days high",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "days: 30", "days: 3651")
+			},
+			wantField:   "actions[1].days",
+			wantMessage: "between 1 and 3650",
+		},
+		{
+			name: "selfsigned relative cert",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "cert: /etc/vmforge/probe.crt", "cert: etc/vmforge/probe.crt")
+			},
+			wantField:   "actions[1].cert",
+			wantMessage: "must match",
+		},
+		{
+			name: "selfsigned traversal key",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "key: /etc/vmforge/probe.key", "key: /etc/../probe.key")
+			},
+			wantField:   "actions[1].key",
+			wantMessage: "..",
+		},
+		{
+			name: "selfsigned rejects source field",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    cn: probe.lab\n", "    source: checksums\n    cn: probe.lab\n")
+			},
+			wantField:   "actions[1]",
+			wantMessage: "not allowed",
+		},
+		{
+			name: "systemd_restart bad unit",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "unit: app.service", "unit: -x.service")
+			},
+			wantField:   "actions[3].unit",
+			wantMessage: "must match",
+		},
+		{
+			name: "systemd_restart rejects dest field",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    unit: app.service\n", "    unit: app.service\n    dest: /opt/x\n")
+			},
+			wantField:   "actions[3]",
+			wantMessage: "not allowed",
+		},
+		{
+			name: "new action unknown field",
+			mutate: func(t *testing.T, y string) string {
+				return replaceOnce(t, y, "    days: 30\n", "    days: 30\n    extra: 1\n")
+			},
+			wantField:   "$",
+			wantMessage: "not found",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := tt.mutate(t, newActionsRoleYAML)
+			_, err := loadRole(t, input)
+			if err == nil {
+				t.Fatal("Load() succeeded, want validation error")
+			}
+			var validationErrors catalog.ValidationErrors
+			if !errors.As(err, &validationErrors) {
+				t.Fatalf("Load() error type = %T, want catalog.ValidationErrors: %v", err, err)
+			}
+			found := false
+			for _, item := range validationErrors {
+				if item.Field == tt.wantField && strings.Contains(item.Message, tt.wantMessage) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("Load() errors = %#v, want field %q with message containing %q", validationErrors, tt.wantField, tt.wantMessage)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsEmptyCatalog(t *testing.T) {
 	if _, err := catalog.Load(fstest.MapFS{}); err == nil {
 		t.Fatal("Load() succeeded on an empty filesystem")

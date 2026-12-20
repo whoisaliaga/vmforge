@@ -71,6 +71,56 @@ requires:
 
 const smokeNodeExporterSHA = "6809dd0b3ec45fd6e992c19071d6b5253aed3ead7bf0686885a51d85c6643c66"
 
+// Pinned from https://github.com/prometheus/node_exporter/releases/download/v1.8.2/sha256sums.txt
+// (downloaded and hashed with sha256sum; the tarball line matches smokeNodeExporterSHA).
+const smokeChecksumsSHA = "1f966f0d9ade0c8fccc6774d64e39df9c33b5470e1dc66d299c7eae064f63140"
+
+const smokeActionsProbeRoleYAML = `role: actions-probe
+version: 1
+tier: curated
+summary: Test-only probe role for typed actions
+sources:
+  - id: checksums
+    kind: file
+    url: https://github.com/prometheus/node_exporter/releases/download/v1.8.2/sha256sums.txt
+    sha256: ` + smokeChecksumsSHA + `
+  - id: node-exporter
+    kind: archive
+    url: https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz
+    sha256: ` + smokeNodeExporterSHA + `
+actions:
+  - do: fetch_file
+    source: checksums
+    dest: /opt/probe/sha256sums.txt
+    mode: "0644"
+  - do: selfsigned_cert
+    cn: probe.lab
+    cert: /etc/vmforge/tls/probe.crt
+    key: /etc/vmforge/tls/probe.key
+    days: 30
+  - do: fetch_archive
+    source: node-exporter
+    dest: /opt/node_exporter
+    strip_components: 1
+  - do: write_template
+    template: node-exporter.service
+    dest: /etc/systemd/system/node_exporter.service
+  - do: systemd_enable
+    unit: node_exporter.service
+  - do: systemd_restart
+    unit: node_exporter.service
+expose:
+  - port: 9100
+    proto: tcp
+    name: metrics
+checks:
+  - kind: file_sha256
+    path: /opt/probe/sha256sums.txt
+    sha256: ` + smokeChecksumsSHA + `
+  - kind: systemd_active
+    unit: node_exporter.service
+`
+
 func smokeTopologyCatalog(t *testing.T, nodeExporterYAML string) *catalog.Catalog {
 	t.Helper()
 	fsys := fstest.MapFS{
@@ -456,6 +506,107 @@ func TestSmokeTopologyThreeVMs(t *testing.T) {
 	assertWorkDirCleaned(t, workDir)
 	timings := result.Manifest.Timings
 	t.Logf("topology smoke verified %d live checks + %d as-built checks in %s (build %s, boot %s, verify %s, as-built %s)",
+		len(result.Checks), len(result.AsBuiltChecks), time.Since(totalStart), timings.Build, timings.Boot, timings.Verify, timings.AsBuilt)
+}
+
+func TestSmokeTopologyActionsProbe(t *testing.T) {
+	if os.Getenv("VMFORGE_SMOKE_TOPOLOGY") != "1" {
+		t.Skip("set VMFORGE_SMOKE_TOPOLOGY=1 to run the real-VM topology smoke test")
+	}
+
+	totalStart := time.Now()
+	beforeListeners := loopbackUDPPorts(t)
+	fsys := fstest.MapFS{
+		"roles/actions-probe.yaml": &fstest.MapFile{Data: []byte(smokeActionsProbeRoleYAML)},
+	}
+	cat, err := catalog.Load(fsys)
+	if err != nil {
+		t.Fatalf("catalog.Load(actions-probe) error = %v", err)
+	}
+	resources := spec.Resources{CPUs: 1, MemoryMB: 1024, DiskGB: 5}
+	top := topology.Topology{
+		Name: "probe",
+		Networks: []topology.Network{
+			{Name: "lab", Kind: "isolated", CIDR: "10.10.0.0/24"},
+		},
+		Nodes: []topology.Node{
+			{Name: "probe", Role: "actions-probe", Resources: resources, Networks: []string{"lab"}},
+		},
+	}
+	outDir := t.TempDir()
+	workDir := smokeWorkDir(t)
+	opts := pipeline.TopologyOptions{
+		CacheDir:       smokeCacheDir(t),
+		WorkDir:        workDir,
+		OutputDir:      outDir,
+		Catalog:        cat,
+		Host:           smokeTopologyHost(),
+		MaxParallel:    1,
+		Prompt:         "actions probe",
+		Model:          "offline",
+		CompressImages: true,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	result, err := pipeline.RunTopology(ctx, top, opts)
+	if err != nil {
+		t.Fatalf("RunTopology() error = %v", err)
+	}
+	if !result.Verified {
+		for _, check := range result.Checks {
+			if !check.Passed {
+				t.Errorf("failed check %s: expected %q, observed %q", check.ID, check.Expected, check.Observed)
+			}
+		}
+		t.Fatal("RunTopology() Verified = false, want true")
+	}
+	if !result.AsBuiltVerified || len(result.AsBuiltChecks) == 0 {
+		t.Fatalf("RunTopology() AsBuiltVerified/AsBuiltChecks = %t/%d, want true/non-empty", result.AsBuiltVerified, len(result.AsBuiltChecks))
+	}
+	assertSmokeChecksPassed(t, "build", result.Checks)
+	assertSmokeChecksPassed(t, "as-built", result.AsBuiltChecks)
+
+	expected := map[string]string{
+		"probe/role.actions-probe.file./opt/probe/sha256sums.txt": smokeChecksumsSHA,
+		"probe/role.actions-probe.systemd.node_exporter.service":  "active",
+	}
+	for stage, checks := range map[string][]verify.Check{"live": result.Checks, "as-built": result.AsBuiltChecks} {
+		byID := make(map[string]verify.Check, len(checks))
+		for _, check := range checks {
+			byID[check.ID] = check
+		}
+		for id, wantObserved := range expected {
+			check, ok := byID[id]
+			if !ok {
+				t.Errorf("%s checks missing %q", stage, id)
+				continue
+			}
+			if !check.Passed || check.Observed != wantObserved {
+				t.Errorf("%s check %s = passed %t observed %q, want passed true observed %q", stage, id, check.Passed, check.Observed, wantObserved)
+			}
+		}
+	}
+
+	stored, err := manifest.LoadTopology(result.ManifestPath)
+	if err != nil {
+		t.Fatalf("LoadTopology() error = %v", err)
+	}
+	if !stored.Verified || !stored.AsBuiltVerified || len(stored.AsBuiltChecks) == 0 {
+		t.Errorf("stored manifest verified/as-built/checks = %t/%t/%d, want true/true/non-empty", stored.Verified, stored.AsBuiltVerified, len(stored.AsBuiltChecks))
+	}
+	if len(stored.Nodes) != 1 || stored.Nodes[0].Name != "probe" || stored.Nodes[0].ActionsMarker != "ok" {
+		t.Fatalf("stored nodes = %#v", stored.Nodes)
+	}
+	imagePath := filepath.Join(result.Dir, stored.Nodes[0].Image)
+	if info, err := os.Stat(imagePath); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		t.Fatalf("node image %q missing or empty: info=%v err=%v", imagePath, info, err)
+	}
+	assertNoQEMUProcesses(t)
+	assertNoNewLoopbackUDPListeners(t, beforeListeners)
+	assertWorkDirCleaned(t, workDir)
+	timings := result.Manifest.Timings
+	t.Logf("actions probe topology smoke verified %d live checks + %d as-built checks in %s (build %s, boot %s, verify %s, as-built %s)",
 		len(result.Checks), len(result.AsBuiltChecks), time.Since(totalStart), timings.Build, timings.Boot, timings.Verify, timings.AsBuilt)
 }
 

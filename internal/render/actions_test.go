@@ -91,6 +91,28 @@ func TestInterpreterValidateOnly(t *testing.T) {
 			document:   `{"actions":[{"do":"fetch_archive","url":"https://github.com/a/b.tgz","sha256":"` + strings.Repeat("a", 64) + `","dest":"/opt/x","strip_components":1}]}`,
 			wantStatus: 0,
 		},
+		{
+			name:       "valid fetch_file",
+			document:   `{"actions":[{"do":"fetch_file","url":"https://github.com/a/b.txt","sha256":"` + strings.Repeat("a", 64) + `","dest":"/opt/x/b.txt","mode":"0644"}]}`,
+			wantStatus: 0,
+		},
+		{
+			name:       "valid selfsigned_cert",
+			document:   `{"actions":[{"do":"selfsigned_cert","cn":"probe.lab","cert":"/etc/vmforge/probe.crt","key":"/etc/vmforge/probe.key","days":30}]}`,
+			wantStatus: 0,
+		},
+		{
+			name:       "valid systemd_restart",
+			document:   `{"actions":[{"do":"systemd_restart","unit":"node_exporter.service"}]}`,
+			wantStatus: 0,
+		},
+		{name: "bad fetch_file mode", document: `{"actions":[{"do":"fetch_file","url":"https://github.com/a/b.txt","sha256":"` + strings.Repeat("a", 64) + `","dest":"/opt/x/b.txt","mode":"0777"}]}`, wantStatus: 1},
+		{name: "bad selfsigned cn", document: `{"actions":[{"do":"selfsigned_cert","cn":"-probe.lab","cert":"/etc/vmforge/probe.crt","key":"/etc/vmforge/probe.key","days":30}]}`, wantStatus: 1},
+		{name: "bad selfsigned days", document: `{"actions":[{"do":"selfsigned_cert","cn":"probe.lab","cert":"/etc/vmforge/probe.crt","key":"/etc/vmforge/probe.key","days":3651}]}`, wantStatus: 1},
+		{name: "bad systemd_restart unit", document: `{"actions":[{"do":"systemd_restart","unit":"-x.service"}]}`, wantStatus: 1},
+		{name: "fetch_file extra field", document: `{"actions":[{"do":"fetch_file","url":"https://github.com/a/b.txt","sha256":"` + strings.Repeat("a", 64) + `","dest":"/opt/x/b.txt","mode":"0644","strip_components":1}]}`, wantStatus: 1},
+		{name: "selfsigned extra field", document: `{"actions":[{"do":"selfsigned_cert","cn":"probe.lab","cert":"/etc/vmforge/probe.crt","key":"/etc/vmforge/probe.key","days":30,"source":"x"}]}`, wantStatus: 1},
+		{name: "systemd_restart extra field", document: `{"actions":[{"do":"systemd_restart","unit":"node_exporter.service","dest":"/opt/x"}]}`, wantStatus: 1},
 		{name: "unknown action", document: `{"actions":[{"do":"shell","cmd":"id"}]}`, wantStatus: 1},
 		{name: "unknown field", document: `{"actions":[{"do":"systemd_enable","unit":"x.service","extra":1}]}`, wantStatus: 1},
 		{name: "bad unit", document: `{"actions":[{"do":"systemd_enable","unit":"Bad.service"}]}`, wantStatus: 1},
@@ -145,6 +167,11 @@ func TestGoActionsValidationAndPythonCrossCheck(t *testing.T) {
 		}},
 		{Actions: []render.Action{
 			render.FirewallApply{Do: "firewall_apply", Default: "allow", Allow: nil},
+		}},
+		{Actions: []render.Action{
+			render.FetchFile{Do: "fetch_file", URL: "https://github.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0640"},
+			render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			render.SystemdRestart{Do: "systemd_restart", Unit: "node_exporter.service"},
 		}},
 	}
 	for i, document := range validDocuments {
@@ -231,6 +258,132 @@ func TestGoActionsValidationAndPythonCrossCheck(t *testing.T) {
 				render.SystemdEnable{Do: "fetch_archive", Unit: "node_exporter.service"},
 			}},
 			fragments: []string{"do"},
+		},
+		{
+			name: "fetch_file bad mode",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://github.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0777"},
+			}},
+			fragments: []string{"mode"},
+		},
+		{
+			name: "fetch_file http url",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "http://github.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0644"},
+			}},
+			fragments: []string{"https"},
+		},
+		{
+			name: "fetch_file disallowed host",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://example.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0644"},
+			}},
+			fragments: []string{"host", "not allowed"},
+		},
+		{
+			name: "fetch_file bad sha",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://github.com/a/b.txt", SHA256: "ABC", Dest: "/opt/probe/b.txt", Mode: "0644"},
+			}},
+			fragments: []string{"sha256"},
+		},
+		{
+			name: "fetch_file url with space",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://github.com/a b", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0644"},
+			}},
+			fragments: []string{"url"},
+		},
+		{
+			name: "fetch_file bad dest traversal",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://github.com/a/b.txt", SHA256: sha, Dest: "/opt/../etc", Mode: "0644"},
+			}},
+			fragments: []string{"dest", ".."},
+		},
+		{
+			name: "selfsigned bad cn",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "-probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			}},
+			fragments: []string{"cn"},
+		},
+		{
+			name: "selfsigned days low",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 0},
+			}},
+			fragments: []string{"days"},
+		},
+		{
+			name: "selfsigned days high",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 3651},
+			}},
+			fragments: []string{"days"},
+		},
+		{
+			name: "selfsigned relative cert",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			}},
+			fragments: []string{"cert"},
+		},
+		{
+			name: "selfsigned key traversal",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/../probe.key", Days: 30},
+			}},
+			fragments: []string{"key", ".."},
+		},
+		{
+			name: "systemd_restart bad unit",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SystemdRestart{Do: "systemd_restart", Unit: "-x.service"},
+			}},
+			fragments: []string{"unit"},
+		},
+		{
+			name: "fetch_file wrong do tag",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_archive", URL: "https://github.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt", Mode: "0644"},
+			}},
+			fragments: []string{"do"},
+		},
+		{
+			name: "selfsigned wrong do tag",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert_v2", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			}},
+			fragments: []string{"do"},
+		},
+		{
+			name: "systemd_restart wrong do tag",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SystemdRestart{Do: "fetch_archive", Unit: "node_exporter.service"},
+			}},
+			fragments: []string{"do"},
+		},
+		{
+			name: "selfsigned cn trailing newline",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab\n", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			}},
+			fragments: []string{"cn"},
+		},
+		{
+			name: "fetch_file dest trailing newline",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.FetchFile{Do: "fetch_file", URL: "https://github.com/a/b.txt", SHA256: sha, Dest: "/opt/probe/b.txt\n", Mode: "0644"},
+			}},
+			fragments: []string{"dest"},
+		},
+		{
+			name: "systemd_restart unit trailing newline",
+			document: render.ActionsDocument{Actions: []render.Action{
+				render.SystemdRestart{Do: "systemd_restart", Unit: "node_exporter.service\n"},
+			}},
+			fragments: []string{"unit"},
 		},
 	}
 	for _, tt := range invalidDocuments {
@@ -448,5 +601,69 @@ func TestActionURLValidationMatchesPython(t *testing.T) {
 		if status != 1 {
 			t.Errorf("Python accepted invalid URL %q: status=%d output=%s", raw, status, output)
 		}
+	}
+}
+
+func TestFromRoleNewActions(t *testing.T) {
+	role := catalog.Role{
+		Role:    "probe",
+		Version: 1,
+		Tier:    catalog.TierCurated,
+		Summary: "probe role",
+		Sources: []catalog.Source{
+			{ID: "checksums", Kind: "file", URL: "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/sha256sums.txt", SHA256: strings.Repeat("b", 64)},
+			{ID: "archive", Kind: "archive", URL: "https://github.com/example/archive.tar.gz", SHA256: strings.Repeat("c", 64)},
+		},
+		Actions: []catalog.Action{
+			{Do: "fetch_file", Source: "checksums", Dest: "/opt/probe/sha256sums.txt", Mode: "0644"},
+			{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			{Do: "fetch_archive", Source: "archive", Dest: "/opt/demo", StripComponents: 1},
+			{Do: "systemd_restart", Unit: "demo.service"},
+			{Do: "systemd_enable", Unit: "demo.service"},
+		},
+	}
+	resolved, err := role.Resolve(nil)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	artifacts, err := render.FromRole(resolved, render.TemplateFS())
+	if err != nil {
+		t.Fatalf("FromRole() error = %v", err)
+	}
+	wantActions := []render.Action{
+		render.FetchFile{Do: "fetch_file", URL: "https://github.com/prometheus/node_exporter/releases/download/v1.8.2/sha256sums.txt", SHA256: strings.Repeat("b", 64), Dest: "/opt/probe/sha256sums.txt", Mode: "0644"},
+		render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+		render.FetchArchive{Do: "fetch_archive", URL: "https://github.com/example/archive.tar.gz", SHA256: strings.Repeat("c", 64), Dest: "/opt/demo", StripComponents: 1},
+		render.SystemdRestart{Do: "systemd_restart", Unit: "demo.service"},
+		render.SystemdEnable{Do: "systemd_enable", Unit: "demo.service"},
+	}
+	if !reflect.DeepEqual(artifacts.Actions, wantActions) {
+		t.Errorf("actions = %#v, want %#v", artifacts.Actions, wantActions)
+	}
+	document := render.ActionsDocument{Actions: artifacts.Actions}
+	if err := render.ValidateActions(document); err != nil {
+		t.Fatalf("ValidateActions() error = %v", err)
+	}
+	python := requirePython(t)
+	interpreterPath := writeEmbeddedInterpreter(t)
+	status, output := validateJSONWithPython(t, python, interpreterPath, marshalDocument(t, document))
+	if status != 0 {
+		t.Errorf("new role actions failed Python --validate-only: status=%d output=%s", status, output)
+	}
+
+	broken := role
+	broken.Actions = []catalog.Action{{Do: "fetch_file", Source: "archive", Dest: "/opt/probe/b.txt", Mode: "0644"}}
+	brokenResolved, err := broken.Resolve(nil)
+	if err != nil {
+		t.Fatalf("Resolve() for broken role error = %v", err)
+	}
+	brokenArtifacts, brokenErr := render.FromRole(brokenResolved, render.TemplateFS())
+	if brokenErr == nil {
+		t.Error("FromRole() accepted fetch_file with an archive source")
+	} else if !strings.Contains(brokenErr.Error(), "kind file") {
+		t.Errorf("FromRole(fetch_file with archive source) error = %v, want kind file", brokenErr)
+	}
+	if len(brokenArtifacts.Actions) != 0 {
+		t.Errorf("FromRole() returned actions for an invalid fetch_file: %#v", brokenArtifacts.Actions)
 	}
 }

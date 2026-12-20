@@ -11,6 +11,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -70,6 +73,12 @@ def assert_invalid(module, action, fragment):
             raise AssertionError("error %r does not contain %r" % (str(exc), fragment))
         return
     raise AssertionError("validate_action accepted invalid action: %r" % (action,))
+
+
+def assert_file_mode(path, expected):
+    actual = stat.S_IMODE(os.stat(path).st_mode)
+    if actual != expected:
+        raise AssertionError("mode of %r is %04o, want %04o" % (path, actual, expected))
 
 
 def test_validation(module):
@@ -139,6 +148,100 @@ def test_validation(module):
     assert_invalid(module, dict(firewall, allow=[{"port": 22}]), "missing field")
     assert_invalid(module, dict(firewall, extra=1), "unknown field")
 
+    module.validate_action({
+        "do": "fetch_file",
+        "url": "https://github.com/example/file.txt",
+        "sha256": "a" * 64,
+        "dest": "/opt/example/file.txt",
+        "mode": "0644",
+    })
+    module.validate_action({
+        "do": "selfsigned_cert",
+        "cn": "probe.lab",
+        "cert": "/etc/vmforge/probe.crt",
+        "key": "/etc/vmforge/probe.key",
+        "days": 30,
+    })
+    module.validate_action({"do": "systemd_restart", "unit": "node_exporter.service"})
+
+    base_fetch_file = {
+        "do": "fetch_file",
+        "url": "https://github.com/example/file.txt",
+        "sha256": "a" * 64,
+        "dest": "/opt/example/file.txt",
+        "mode": "0644",
+    }
+    for mode in ("0644", "0755", "0600", "0640"):
+        module.validate_action(dict(base_fetch_file, mode=mode))
+    for action, fragment in (
+        (dict(base_fetch_file, url="http://github.com/example/file.txt"), "https"),
+        (dict(base_fetch_file, url="https://evil.example/file.txt"), "host"),
+        (dict(base_fetch_file, url="https://github.com@evil.example/x"), "credentials"),
+        (dict(base_fetch_file, url="https://github.com/a b"), "invalid url"),
+        (dict(base_fetch_file, url="https://github.com/a\n"), "invalid url"),
+        (dict(base_fetch_file, sha256="A" * 64), "sha256"),
+        (dict(base_fetch_file, sha256="abc"), "sha256"),
+        (dict(base_fetch_file, dest="/opt/../etc"), "invalid path"),
+        (dict(base_fetch_file, dest="relative/path"), "invalid path"),
+        (dict(base_fetch_file, dest="/opt/x;rm"), "invalid path"),
+        (dict(base_fetch_file, dest="/opt/x\n"), "invalid path"),
+        (dict(base_fetch_file, sha256="a" * 64 + "\n"), "sha256"),
+        (dict(base_fetch_file, mode="0777"), "mode"),
+        (dict(base_fetch_file, mode="644"), "mode"),
+        (dict(base_fetch_file, mode=0o644), "mode"),
+        (dict(base_fetch_file, extra="x"), "unknown field"),
+    ):
+        assert_invalid(module, action, fragment)
+    missing_mode = dict(base_fetch_file)
+    del missing_mode["mode"]
+    assert_invalid(module, missing_mode, "missing field")
+
+    base_cert = {
+        "do": "selfsigned_cert",
+        "cn": "probe.lab",
+        "cert": "/etc/vmforge/probe.crt",
+        "key": "/etc/vmforge/probe.key",
+        "days": 30,
+    }
+    module.validate_action(dict(base_cert, cn="a"))
+    module.validate_action(dict(base_cert, days=1))
+    module.validate_action(dict(base_cert, days=3650))
+    for action, fragment in (
+        (dict(base_cert, cn=""), "cn"),
+        (dict(base_cert, cn="-probe.lab"), "cn"),
+        (dict(base_cert, cn="probe_lab"), "cn"),
+        (dict(base_cert, cn="probe.lab."), "cn"),
+        (dict(base_cert, cn="probe.lab\n"), "cn"),
+        (dict(base_cert, cn="a" * 254), "cn"),
+        (dict(base_cert, days=0), "days"),
+        (dict(base_cert, days=3651), "days"),
+        (dict(base_cert, days=-1), "days"),
+        (dict(base_cert, days="30"), "days"),
+        (dict(base_cert, days=True), "days"),
+        (dict(base_cert, cert="relative/cert"), "invalid path"),
+        (dict(base_cert, cert="/etc/../cert"), "invalid path"),
+        (dict(base_cert, key="/etc/key;rm"), "invalid path"),
+        (dict(base_cert, extra="x"), "unknown field"),
+    ):
+        assert_invalid(module, action, fragment)
+    missing_cn = dict(base_cert)
+    del missing_cn["cn"]
+    assert_invalid(module, missing_cn, "missing field")
+
+    base_restart = {"do": "systemd_restart", "unit": "node_exporter.service"}
+    for action, fragment in (
+        (dict(base_restart, unit="../evil.service"), "invalid unit"),
+        (dict(base_restart, unit="-x.service"), "invalid unit"),
+        (dict(base_restart, unit="--now.service"), "invalid unit"),
+        (dict(base_restart, unit="node_exporter"), "invalid unit"),
+        (dict(base_restart, unit="node_exporter.service\n"), "invalid unit"),
+        (dict(base_restart, extra="x"), "unknown field"),
+    ):
+        assert_invalid(module, action, fragment)
+    missing_unit = dict(base_restart)
+    del missing_unit["unit"]
+    assert_invalid(module, missing_unit, "missing field")
+
     for document in (
         [],
         {"actions": "nope"},
@@ -201,6 +304,213 @@ def test_archive(module):
                 raise AssertionError("%s escaped the destination" % label)
 
 
+def test_fetch_file(module):
+    with tempfile.TemporaryDirectory() as tmp:
+        payload = b"checksum payload\n"
+        digest = hashlib.sha256(payload).hexdigest()
+        original_urlopen = module.urllib.request.urlopen
+
+        def fake_urlopen(url, timeout=None):
+            return io.BytesIO(payload)
+
+        module.urllib.request.urlopen = fake_urlopen
+        try:
+            dest = os.path.join(tmp, "nested", "dir", "file.txt")
+            action = {
+                "do": "fetch_file",
+                "url": "https://github.com/example/file.txt",
+                "sha256": digest,
+                "dest": dest,
+                "mode": "0640",
+            }
+            module.fetch_file(action)
+            with open(dest, "rb") as handle:
+                if handle.read() != payload:
+                    raise AssertionError("fetch_file wrote the wrong content")
+            assert_file_mode(dest, 0o640)
+
+            for mode in ("0644", "0755", "0600", "0640"):
+                mode_dest = os.path.join(tmp, "modes", mode + ".txt")
+                module.fetch_file(dict(action, dest=mode_dest, mode=mode))
+                assert_file_mode(mode_dest, int(mode, 8))
+
+            mismatch_dest = os.path.join(tmp, "mismatch", "file.txt")
+            assert_raises(module.ActionError, module.fetch_file, dict(action, dest=mismatch_dest, sha256="0" * 64))
+            if os.path.exists(mismatch_dest):
+                raise AssertionError("sha256 mismatch left a file at dest %r" % mismatch_dest)
+            mismatch_parent = os.path.dirname(mismatch_dest)
+            if os.path.isdir(mismatch_parent):
+                leftovers = os.listdir(mismatch_parent)
+                if leftovers:
+                    raise AssertionError("sha256 mismatch left temporary files: %r" % leftovers)
+
+            existing = os.path.join(tmp, "existing.txt")
+            with open(existing, "wb") as handle:
+                handle.write(b"keep")
+            assert_raises(module.ActionError, module.fetch_file, dict(action, dest=existing, sha256="0" * 64))
+            with open(existing, "rb") as handle:
+                if handle.read() != b"keep":
+                    raise AssertionError("sha256 mismatch modified the existing dest")
+
+            module.fetch_file(dict(action, dest=existing, mode="0600"))
+            with open(existing, "rb") as handle:
+                if handle.read() != payload:
+                    raise AssertionError("fetch_file did not atomically replace an existing dest")
+            assert_file_mode(existing, 0o600)
+        finally:
+            module.urllib.request.urlopen = original_urlopen
+
+
+def test_selfsigned_cert(module):
+    with tempfile.TemporaryDirectory() as tmp:
+        cert = os.path.join(tmp, "tls", "cert.pem")
+        key = os.path.join(tmp, "tls", "private", "key.pem")
+        action = {
+            "do": "selfsigned_cert",
+            "cn": "probe.lab",
+            "cert": cert,
+            "key": key,
+            "days": 30,
+        }
+        invalid_action = dict(action, cn="-probe.lab")
+        assert_raises(module.ActionError, module.selfsigned_cert, invalid_action)
+        if os.path.exists(cert) or os.path.exists(key):
+            raise AssertionError("invalid selfsigned_cert action created files")
+
+        if shutil.which("openssl") is None:
+            print("openssl not available; skipping selfsigned_cert end-to-end checks")
+            return
+
+        observed_umasks = []
+        original_run_command = module.run_command
+
+        def wrapped_run_command(argv):
+            with open("/proc/self/status", "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("Umask:"):
+                        observed_umasks.append(line.split()[1])
+                        break
+            return original_run_command(argv)
+
+        module.run_command = wrapped_run_command
+        try:
+            module.selfsigned_cert(action)
+        finally:
+            module.run_command = original_run_command
+
+        if not os.path.isfile(cert) or not os.path.isfile(key):
+            raise AssertionError("selfsigned_cert did not create cert and key")
+        assert_file_mode(key, 0o600)
+        assert_file_mode(cert, 0o644)
+        if observed_umasks and observed_umasks[0] != "0077":
+            raise AssertionError("openssl ran with umask %s, want 0077" % observed_umasks[0])
+
+        subject = subprocess.run(
+            ["openssl", "x509", "-in", cert, "-noout", "-subject"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        issuer = subprocess.run(
+            ["openssl", "x509", "-in", cert, "-noout", "-issuer"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subject_value = subject.split("=", 1)[1].replace(" ", "") if "=" in subject else subject
+        issuer_value = issuer.split("=", 1)[1].replace(" ", "") if "=" in issuer else issuer
+        if "CN=probe.lab" not in subject_value:
+            raise AssertionError("certificate subject %r does not contain CN=probe.lab" % subject)
+        if subject_value != issuer_value:
+            raise AssertionError("certificate is not self-signed: subject=%r issuer=%r" % (subject, issuer))
+        if subprocess.run(["openssl", "verify", "-CAfile", cert, cert], capture_output=True).returncode != 0:
+            raise AssertionError("certificate does not verify against itself")
+        if subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-checkend", "0"], capture_output=True).returncode != 0:
+            raise AssertionError("certificate is expired or not yet valid")
+
+        with open(cert, "wb") as handle:
+            handle.write(b"old cert")
+        with open(key, "wb") as handle:
+            handle.write(b"old key")
+        os.chmod(cert, 0o600)
+        os.chmod(key, 0o666)
+        module.selfsigned_cert(action)
+        assert_file_mode(key, 0o600)
+        assert_file_mode(cert, 0o644)
+        if subprocess.run(["openssl", "x509", "-in", cert, "-noout"], capture_output=True).returncode != 0:
+            raise AssertionError("selfsigned_cert did not atomically replace existing files")
+
+
+def test_systemd_restart(module):
+    calls = []
+    original_run_command = module.run_command
+    module.run_command = lambda argv: calls.append(list(argv))
+    try:
+        module.systemd_restart({"do": "systemd_restart", "unit": "node_exporter.service"})
+        expected = [["systemctl", "daemon-reload"], ["systemctl", "restart", "node_exporter.service"]]
+        if calls != expected:
+            raise AssertionError("systemd_restart commands = %r, want %r" % (calls, expected))
+        calls.clear()
+        assert_raises(module.ActionError, module.systemd_restart, {"do": "systemd_restart", "unit": "-x.service"})
+        if calls:
+            raise AssertionError("systemd_restart ran commands for an invalid unit: %r" % calls)
+    finally:
+        module.run_command = original_run_command
+
+
+def test_validate_only(module):
+    with tempfile.TemporaryDirectory() as tmp:
+        state = os.path.join(tmp, "state")
+        good_documents = [
+            ("fetch_file", {"actions": [{
+                "do": "fetch_file",
+                "url": "https://github.com/example/file.txt",
+                "sha256": "a" * 64,
+                "dest": "/opt/example/file.txt",
+                "mode": "0644",
+            }]}),
+            ("selfsigned_cert", {"actions": [{
+                "do": "selfsigned_cert",
+                "cn": "probe.lab",
+                "cert": "/etc/vmforge/probe.crt",
+                "key": "/etc/vmforge/probe.key",
+                "days": 30,
+            }]}),
+            ("systemd_restart", {"actions": [{"do": "systemd_restart", "unit": "node_exporter.service"}]}),
+        ]
+        bad_documents = [
+            ("bad fetch_file", {"actions": [{
+                "do": "fetch_file",
+                "url": "https://github.com/example/file.txt",
+                "sha256": "a" * 64,
+                "dest": "/opt/example/file.txt",
+                "mode": "0777",
+            }]}),
+            ("bad selfsigned_cert", {"actions": [{
+                "do": "selfsigned_cert",
+                "cn": "probe.lab",
+                "cert": "/etc/vmforge/probe.crt",
+                "key": "/etc/vmforge/probe.key",
+                "days": 0,
+            }]}),
+            ("bad systemd_restart", {"actions": [{"do": "systemd_restart", "unit": "-x.service"}]}),
+        ]
+        for label, document in good_documents:
+            path = os.path.join(tmp, "good-" + label + ".json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(document, handle)
+            if module.main(["vmforge-actions", "--validate-only", path], state) != 0:
+                raise AssertionError("--validate-only rejected valid %s document" % label)
+        for label, document in bad_documents:
+            path = os.path.join(tmp, label.replace(" ", "-") + ".json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(document, handle)
+            if module.main(["vmforge-actions", "--validate-only", path], state) != 1:
+                raise AssertionError("--validate-only accepted %s document" % label)
+        if os.path.exists(state):
+            raise AssertionError("--validate-only touched the state directory")
+
+
 def test_markers(module):
     with tempfile.TemporaryDirectory() as tmp:
         ok_doc = os.path.join(tmp, "ok.json")
@@ -253,6 +563,10 @@ def main(argv):
     module = load_interpreter(argv[1])
     test_validation(module)
     test_archive(module)
+    test_fetch_file(module)
+    test_selfsigned_cert(module)
+    test_systemd_restart(module)
+    test_validate_only(module)
     test_markers(module)
     print("actions self-test ok")
     return 0

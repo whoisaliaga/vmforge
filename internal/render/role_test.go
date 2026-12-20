@@ -99,6 +99,32 @@ func TestRenderMergesRoleArtifacts(t *testing.T) {
 	}
 }
 
+func TestRenderNewRoleActionsBeforeFirewall(t *testing.T) {
+	opts := validOptions()
+	sha := strings.Repeat("d", 64)
+	opts.Role = &render.RoleArtifacts{
+		Actions: []render.Action{
+			render.FetchFile{Do: "fetch_file", URL: "https://github.com/example/file.txt", SHA256: sha, Dest: "/opt/probe/file.txt", Mode: "0600"},
+			render.SelfSignedCert{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+			render.SystemdRestart{Do: "systemd_restart", Unit: "demo.service"},
+		},
+	}
+	seed, err := render.Render(validVMSpec(), opts)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	gotActions := decodeWriteFileListActions(t, decodeUserData(t, seed.UserData).WriteFiles)
+	wantActions := []renderedAction{
+		{Do: "fetch_file", URL: "https://github.com/example/file.txt", SHA256: sha, Dest: "/opt/probe/file.txt", Mode: "0600"},
+		{Do: "selfsigned_cert", CN: "probe.lab", Cert: "/etc/vmforge/probe.crt", Key: "/etc/vmforge/probe.key", Days: 30},
+		{Do: "systemd_restart", Unit: "demo.service"},
+		{Do: "firewall_apply", Default: "deny", Allow: []renderedFirewallRule{{Port: 22, Proto: "tcp"}, {Port: 443, Proto: "tcp"}}},
+	}
+	if !reflect.DeepEqual(gotActions, wantActions) {
+		t.Errorf("actions.json = %#v, want new role actions in role order before firewall_apply %#v", gotActions, wantActions)
+	}
+}
+
 func TestRenderedRoleActionsPassPythonValidation(t *testing.T) {
 	python := requirePython(t)
 	interpreterPath := writeEmbeddedInterpreter(t)
