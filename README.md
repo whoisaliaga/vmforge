@@ -291,6 +291,7 @@ La CI de [`.github/workflows/ci.yml`](.github/workflows/ci.yml) comprueba `gofmt
 v1 cubre servidores Linux y stacks de aplicación. v2 suma catálogo curado de roles, topologías multi-VM con redes aisladas en userspace, verificación por rol y entre nodos, y re-verificación offline desde las imágenes guardadas. Quedan fuera de esta entrega:
 
 - **v2 pendiente:** más roles curados (T1) —hoy existen `node-exporter`, `prometheus`, `nginx-tls`, `docker-host`, `k3s-server` y `k3s-agent`, así que los pedidos que no encajan en el catálogo responden `unsupported`— y la suite de evaluación v2 con la API real.
+- **Rol ONOS (clúster SDN):** diseñado pero no incluido en esta entrega (requiere medir el artefacto, ampliar la lista de hosts de descarga permitidos y evaluar sus requisitos de memoria). OpenStack completo queda fuera por tamaño: no entra en el equipo de referencia (14 GB de RAM).
 - **v3:** laboratorios de seguridad aislados con debilidades didácticas de un catálogo cerrado.
 
 Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión ([ADR-0008](docs/decisions/0008-alcance-v1.md)).
@@ -298,3 +299,11 @@ Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión 
 ## Decisiones técnicas
 
 El índice de las 24 decisiones de arquitectura está en [`docs/decisions/`](docs/decisions/README.md). En particular, [ADR-0010](docs/decisions/0010-un-solo-test-de-integracion.md) explica por qué hay un único smoke real y el resto de la suite usa pruebas deterministas.
+
+## Guía de pruebas
+
+Los comandos exactos para probar cada ejemplo, los resultados esperados (medidos con VMs reales) y los límites conocidos están en [docs/guia-de-pruebas.md](docs/guia-de-pruebas.md).
+
+## Licencia
+
+[MIT](LICENSE).
