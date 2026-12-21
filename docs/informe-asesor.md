@@ -1,7 +1,7 @@
 # vmforge: construcción y verificación de imágenes de máquinas virtuales Linux a partir de lenguaje natural
 
 **Informe técnico de avance** · 2026-12-20
-**Autor:** [PENDIENTE: nombre] · **Asesor:** [PENDIENTE: nombre] · **Curso / grupo de investigación:** [PENDIENTE]
+**Autor:** Manuel Judá Aliaga Aliaga (GitHub: whoisaliaga) · **Asesor:** [PENDIENTE: nombre] · **Curso / grupo de investigación:** [PENDIENTE]
 **Repositorio:** <https://github.com/whoisaliaga/vmforge> (público, licencia MIT)
 
 > **Nota de transparencia.** El sistema se desarrolló con la ayuda de un agente de IA (flujo de trabajo con

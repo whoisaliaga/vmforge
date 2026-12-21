@@ -3,8 +3,10 @@ message: "Si usás este trabajo, citalo con estos datos."
 title: "vmforge: generación y verificación de imágenes de máquinas virtuales Linux a partir de lenguaje natural"
 type: software
 authors:
-  - name: "whoisaliaga"
+  - family-names: "Aliaga Aliaga"
+    given-names: "Manuel Judá"
     email: "juda.aliaga@proton.me"
+    alias: "whoisaliaga"
 repository-code: "https://github.com/whoisaliaga/vmforge"
 license: MIT
 abstract: >-
