@@ -58,6 +58,7 @@ type renderedUser struct {
 	Name              string   `yaml:"name"`
 	SSHAuthorizedKeys []string `yaml:"ssh_authorized_keys"`
 	Sudo              any      `yaml:"sudo"`
+	Groups            []string `yaml:"groups"`
 }
 
 type renderedMetaData struct {
@@ -244,7 +245,7 @@ func TestRenderInjectsBuildKeyAndMapsSudo(t *testing.T) {
 	got := decodeUserData(t, seed.UserData).Users
 	want := []renderedUser{
 		{Name: "deploy", SSHAuthorizedKeys: []string{publicKey(1), opts.BuildPublicKey}, Sudo: false},
-		{Name: "admin", SSHAuthorizedKeys: []string{publicKey(3), opts.BuildPublicKey}, Sudo: "ALL=(ALL) NOPASSWD:ALL"},
+		{Name: "admin", SSHAuthorizedKeys: []string{publicKey(3), opts.BuildPublicKey}, Sudo: "ALL=(ALL) NOPASSWD:ALL", Groups: []string{"sudo"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("users = %#v, want %#v", got, want)

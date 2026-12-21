@@ -66,6 +66,7 @@ type user struct {
 	Name              string   `yaml:"name"`
 	SSHAuthorizedKeys []string `yaml:"ssh_authorized_keys"`
 	Sudo              any      `yaml:"sudo"`
+	Groups            []string `yaml:"groups,omitempty"`
 }
 
 type metaData struct {
@@ -123,13 +124,18 @@ func Render(input spec.VMSpec, opts Options) (Seed, error) {
 		}
 
 		var sudo any = false
+		var groups []string
 		if declaredUser.Sudo {
 			sudo = "ALL=(ALL) NOPASSWD:ALL"
+			// The sudoers rule grants the capability; group membership is what the
+			// verifier observes (`id -nG`) and what `sudo: true` means to an operator.
+			groups = []string{"sudo"}
 		}
 		users = append(users, user{
 			Name:              declaredUser.Name,
 			SSHAuthorizedKeys: keys,
 			Sudo:              sudo,
+			Groups:            groups,
 		})
 	}
 
