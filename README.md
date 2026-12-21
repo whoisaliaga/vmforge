@@ -306,6 +306,10 @@ Son trabajo futuro, no funcionalidad disponible ni una promesa de esta versión 
 
 El índice de las 24 decisiones de arquitectura está en [`docs/decisions/`](docs/decisions/README.md). En particular, [ADR-0010](docs/decisions/0010-un-solo-test-de-integracion.md) explica por qué hay un único smoke real y el resto de la suite usa pruebas deterministas.
 
+## Alcance de la investigación
+
+Pregunta, hipótesis, métricas, suite de evaluación y criterio de cierre: [docs/alcance.md](docs/alcance.md) ([ADR-0034](docs/decisions/0034-alcance-y-estrategia-de-evaluacion.md)).
+
 ## Guía de pruebas
 
 Los comandos exactos para probar cada ejemplo, los resultados esperados (medidos con VMs reales) y los límites conocidos están en [docs/guia-de-pruebas.md](docs/guia-de-pruebas.md).

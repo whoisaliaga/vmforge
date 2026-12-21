@@ -42,6 +42,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0033](0033-verificacion-robusta-disco-puertos-estabilidad.md) | Verificación robusta: `disk_gb` aplicado, puertos sin colisión, sonda default-deny bajo el rango efímero, listeners estables | aceptada |
 | [0033](0033-verificacion-robusta-disco-puertos-estabilidad.md) | Verificación robusta: disco real, puertos sin colisión y listeners estables | aceptada |
 | [0032](0032-durabilidad-y-verificacion-as-built.md) | Imágenes entregadas: `sync` y verificación «tal como salió» | aceptada (1-3; el 3 decidido por el usuario) |
+| [0034](0034-alcance-y-estrategia-de-evaluacion.md) | Alcance cerrado (6 roles, 40 prompts, 1 modelo) y estrategia de evaluación con hipótesis y criterio de cierre | aceptada |
 
 ## Cómo leer un ADR
 
