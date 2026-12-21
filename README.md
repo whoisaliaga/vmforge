@@ -36,7 +36,8 @@ Definiciones, criterios de refutación y plan de análisis: [docs/hipotesis.md](
 | Sistema: v1 (una VM) y v2 (topologías, 6 roles) | **construido y verificado con VMs reales** |
 | Alcance y diseño de la evaluación (ADR-0034, 0035) | **definido y aprobado** |
 | Implementación de la evaluación de tres brazos (V11) | pendiente |
-| Piloto y corrida completa con la API real | pendiente |
+| `spec` con la API real | validado una vez (2026-12-20): spec válida, USD 0,0005 por llamada |
+| `build` con LLM real, piloto y corrida completa | pendiente |
 | Resultados y veredicto de H1–H6 | **ninguno todavía**: [docs/resultados/](docs/resultados/README.md) está vacío |
 
 Lo que hoy está demostrado es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos), no que sea **mejor** que la alternativa; esa es la pregunta que la evaluación debe responder.

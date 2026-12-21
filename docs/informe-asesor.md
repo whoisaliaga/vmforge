@@ -164,7 +164,7 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 ## 7. Discusión y limitaciones
 
 - **Sin evaluación con el modelo real.** La suite (30 prompts) y el brazo de línea base existen y se probaron con
-  planners simulados, pero **no se ha corrido con la API real**; por tanto no hay aún tasa de éxito al primer
+  planners simulados, pero **la evaluación no se ha corrido con la API real** (solo una llamada de `spec`, validada el 2026-12-20: spec válida, USD 0,000482, con un `sudo: true` no solicitado); por tanto no hay aún tasa de éxito al primer
   intento, reintentos medios ni costo por imagen verificada `[PENDIENTE]`. La línea base multi-VM
   y la ablación de tres brazos (base, base + bucle, vmforge) quedaron definidas en ADR-0034 y 0035, pero no
   implementadas.

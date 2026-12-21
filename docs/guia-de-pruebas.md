@@ -45,7 +45,7 @@ $V build "Un clúster de OpenStack con tres nodos"      # debe responder «unsup
 
 Cada comando imprime tokens y costo estimado en USD. Un pedido que ningún rol ni spec puede satisfacer termina
 con `unsupported: <motivo>` y los roles más cercanos (exit 1, sin arrancar ninguna VM).
-**Pendiente:** esta ruta nunca se probó contra la API real; es lo primero que conviene validar.
+**Validado contra la API real (2026-12-20, ejecutado por el autor):** `spec` con el pedido «Servidor Ubuntu con Nginx y un usuario deploy, firewall que permita solo 22 y 80» devolvió una spec válida (2078 tokens de entrada, 484 de salida, USD 0,000482). Observación: el modelo añadió `sudo: true` aunque el pedido no lo mencionaba. **Pendiente:** un `build` completo con LLM real.
 
 ## 3. Roles disponibles
 
