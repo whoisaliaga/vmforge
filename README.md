@@ -388,6 +388,10 @@ El índice de las 24 decisiones de arquitectura está en [`docs/decisions/`](doc
 
 Pregunta, diseño de la evaluación, límites y criterio de cierre: [docs/alcance.md](docs/alcance.md). Hipótesis y plan de análisis: [docs/hipotesis.md](docs/hipotesis.md). Decisiones: [ADR-0034](docs/decisions/0034-alcance-y-estrategia-de-evaluacion.md) y [ADR-0035](docs/decisions/0035-ablacion-de-tres-brazos-y-preregistro.md). Resultados: [docs/resultados/](docs/resultados/README.md).
 
+## Contexto académico
+
+Proyecto de investigación del grupo **GIRA** (Grupo de Investigación de Redes Avanzadas), asesorado por el PhD. Cesar Santivañez. Autor: Manuel Judá Aliaga Aliaga.
+
 ## Cómo citar
 
 Ver [CITATION.cff](CITATION.cff).

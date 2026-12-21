@@ -1,14 +1,14 @@
 # vmforge: construcción y verificación de imágenes de máquinas virtuales Linux a partir de lenguaje natural
 
 **Informe técnico de avance** · 2026-12-20
-**Autor:** Manuel Judá Aliaga Aliaga (GitHub: whoisaliaga) · **Asesor:** [PENDIENTE: nombre] · **Curso / grupo de investigación:** [PENDIENTE]
+**Autor:** Manuel Judá Aliaga Aliaga (GitHub: whoisaliaga) · **Asesor:** PhD. Cesar Santivañez · **Grupo de investigación:** GIRA (Grupo de Investigación de Redes Avanzadas)
 **Repositorio:** <https://github.com/whoisaliaga/vmforge> (público, licencia MIT)
 
 > **Nota de transparencia.** El sistema se desarrolló con la ayuda de un agente de IA (flujo de trabajo con
 > subagentes y verificación independiente). Este informe se redactó a partir de los registros de trabajo del
 > repositorio (`odd/tasks/`, `docs/decisions/`) y de ejecuciones reales cuyos resultados se reproducen aquí sin
-> redondeos favorables. **Las cifras deben ser revisadas y adoptadas por el autor antes de entregarse**, y los
-> campos marcados `[PENDIENTE]` completados por él.
+> redondeos favorables. **Las cifras deben ser revisadas y adoptadas por el autor antes de entregarse.** Los
+> `[PENDIENTE]` que quedan corresponden a resultados que aún no existen (la evaluación con la API real).
 
 ## Resumen
 
@@ -199,16 +199,28 @@ que no contenían lo verificado. Quedan pendientes la evaluación con el modelo 
 
 ## Referencias
 
-Documentación oficial consultada o usada para fijar versiones y comportamiento: QEMU (<https://www.qemu.org>),
-cloud-init (<https://cloudinit.readthedocs.io>), k3s (<https://k3s.io>), Prometheus (<https://prometheus.io>),
-Go (<https://go.dev>). `[PENDIENTE: formato de citas del curso, p. ej. IEEE, y fechas de acceso]`.
+Estilo IEEE. Se citan fuentes de documentación oficial usadas para fijar versiones y comportamiento; no se
+incluyen artículos científicos, porque el trabajo relacionado (generación de infraestructura con LLM) **no se ha
+revisado sistemáticamente** y se declara como tarea pendiente de la revisión bibliográfica `[PENDIENTE]`.
+
+[1] QEMU Project, "QEMU documentation." [Online]. Available: https://www.qemu.org/docs/master/. [Accessed: Dec. 20, 2026].
+
+[2] Canonical Ltd., "cloud-init documentation." [Online]. Available: https://cloudinit.readthedocs.io. [Accessed: Dec. 20, 2026].
+
+[3] SUSE Rancher, "K3s: Lightweight Kubernetes." [Online]. Available: https://k3s.io. [Accessed: Dec. 20, 2026].
+
+[4] Prometheus Authors, "Prometheus: Monitoring system and time series database." [Online]. Available: https://prometheus.io. [Accessed: Dec. 20, 2026].
+
+[5] The Go Authors, "The Go Programming Language." [Online]. Available: https://go.dev. [Accessed: Dec. 20, 2026].
+
+[6] Canonical Ltd., "Ubuntu Cloud Images." [Online]. Available: https://cloud-images.ubuntu.com. [Accessed: Dec. 20, 2026].
 
 ## Anexo A. Reproducir los resultados
 
 ```bash
 git clone https://github.com/whoisaliaga/vmforge && cd vmforge && go build -o vmforge ./cmd/vmforge
 export VMFORGE_CACHE_DIR=/var/tmp/vmforge-cache TMPDIR=/var/tmp
-./vmforge build --from examples/web-docker-tls.yaml     # tu ejemplo original
+./vmforge build --from examples/web-docker-tls.yaml     # ejemplo del pedido original
 ./vmforge build --from examples/lab-k3s.yaml            # clúster k3s de 3 VMs
 ./vmforge verify lab-k3s && ./vmforge manifest lab-k3s
 ```
@@ -217,12 +229,14 @@ Los comandos completos y los resultados esperados están en `docs/guia-de-prueba
 
 ## Anexo B. Índice de decisiones (ADR)
 
-Los 33 registros en `docs/decisions/` documentan cada decisión con su contexto, alternativas descartadas y,
+Los 36 registros en `docs/decisions/` documentan cada decisión con su contexto, alternativas descartadas y,
 cuando corresponde, la medición que la motivó. Los más relevantes para este informe: 0004, 0005, 0012, 0018,
-0019, 0025–0028 y 0030–0033.
+0019, 0025–0028, 0030–0036 (la evaluación se define en 0034 y 0035).
 
 ## Pendientes de este informe
 
-- [PENDIENTE] Datos del autor, asesor, curso o grupo; plantilla y estilo de citas.
-- [PENDIENTE] Evaluación con la API real (tasa de éxito, reintentos, costo en USD) y su tabla comparativa.
+- [PENDIENTE] Evaluación con la API real (tasa de éxito, reintentos, costo en USD) y su tabla comparativa,
+  según `docs/alcance.md`.
+- [PENDIENTE] Revisión bibliográfica del trabajo relacionado (generación de infraestructura con LLM) para la
+  sección de referencias.
 - [PENDIENTE] Revisión y adopción de las cifras por el autor.
