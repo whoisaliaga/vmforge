@@ -280,7 +280,7 @@ make fmt-check
 
 `make demo` compila el CLI. Si `VMFORGE_CACHE_DIR` está definida, ejecuta `go run ./cmd/vmforge build --from examples/smoke.yaml`; si no, solo valida el ejemplo e indica cómo activar el arranque. Nunca llama al LLM. `scripts/demo.sh` es una demo estrictamente offline de validación y uso (`GOPROXY=off`, sin descarga de la base).
 
-La CI de [`.github/workflows/ci.yml`](.github/workflows/ci.yml) comprueba `gofmt`, `go vet`, `go test` y el build del binario en `ubuntu-latest`. El smoke con VM no corre en CI: queda como comprobación explícita en un host con QEMU y, preferentemente, KVM.
+No hay CI en GitHub Actions (se retiró para no consumir cuota). Las comprobaciones se corren en local: `gofmt -l .`, `go vet ./...` y `go test ./...`. El smoke con VM queda como comprobación explícita en un host con QEMU y, preferentemente, KVM.
 
 ## Reproducibilidad honesta
 
