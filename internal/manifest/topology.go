@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/topology"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 // TopologyVersion is the manifest schema version written for topologies.

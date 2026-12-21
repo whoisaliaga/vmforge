@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/pipeline"
-	"github.com/judainho/vmforge/internal/topology"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 func loadLabMonitoringExample(t *testing.T) topology.Topology {

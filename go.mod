@@ -1,4 +1,4 @@
-module github.com/judainho/vmforge
+module github.com/whoisaliaga/vmforge
 
 go 1.27.1
 

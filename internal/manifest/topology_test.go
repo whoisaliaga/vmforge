@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/topology"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 func sampleTopologyManifest() manifest.TopologyManifest {

@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/build"
 )
 
 // qemu-img resolves a relative backing file against the overlay's directory, not

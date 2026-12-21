@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/network"
+	"github.com/whoisaliaga/vmforge/internal/network"
 )
 
 const (

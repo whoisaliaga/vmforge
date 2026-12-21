@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/judainho/vmforge/internal/policy"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/policy"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 

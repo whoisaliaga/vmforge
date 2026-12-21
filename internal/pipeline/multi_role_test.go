@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/pipeline"
-	"github.com/judainho/vmforge/internal/policy"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/policy"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 func TestGenerateSecretsSharedByNameAndFreshPerBuild(t *testing.T) {

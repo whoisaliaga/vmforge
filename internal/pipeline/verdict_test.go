@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 func TestVerdictFromChecksCombinesLiveAndAsBuilt(t *testing.T) {

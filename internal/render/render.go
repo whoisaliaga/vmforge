@@ -6,7 +6,7 @@ import (
 	"net"
 	"regexp"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 

@@ -1,6 +1,6 @@
 package topology
 
-import "github.com/judainho/vmforge/internal/catalog"
+import "github.com/whoisaliaga/vmforge/internal/catalog"
 
 // TemplateSelf describes the node a role template is rendered for.
 type TemplateSelf struct {

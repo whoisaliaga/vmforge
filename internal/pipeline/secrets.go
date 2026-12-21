@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"sort"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 // GenerateSecrets generates one hex secret value per declared secret name.

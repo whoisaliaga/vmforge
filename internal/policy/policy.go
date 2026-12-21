@@ -4,7 +4,7 @@ package policy
 import (
 	"fmt"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // Policy configures package and resource restrictions.

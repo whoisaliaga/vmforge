@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/runner"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/runner"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 func TestResolveOptionsDefaults(t *testing.T) {

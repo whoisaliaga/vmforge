@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 // CurrentVersion is the manifest schema version written by this release.

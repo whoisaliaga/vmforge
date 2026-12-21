@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 	"golang.org/x/crypto/ssh"
 )
 

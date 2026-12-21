@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 // A failed as-built verdict must be written explicitly. If a false value were

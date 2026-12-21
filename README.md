@@ -9,7 +9,7 @@ v1 construye servidores y stacks de aplicación sobre **Ubuntu 24.04 (x86_64)**.
 ## Cómo empezar
 
 ```bash
-git clone https://github.com/judainho/vmforge.git
+git clone https://github.com/whoisaliaga/vmforge.git
 cd vmforge
 go build ./cmd/vmforge
 

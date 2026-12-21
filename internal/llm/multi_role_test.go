@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 func TestClientPlanTopologySchemaAcceptsRolesListAndDecodesIt(t *testing.T) {

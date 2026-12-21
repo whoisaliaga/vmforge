@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // undeclaredReobserveDelay is the pause between stability observations of an

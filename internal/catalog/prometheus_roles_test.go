@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
 )
 
 // Pinned from https://github.com/prometheus/prometheus/releases/download/v3.17.0/sha256sums.txt

@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/render"
 )
 
 // TestRenderV1ByteIdentical pins the exact v1 seed output so multi-NIC and role

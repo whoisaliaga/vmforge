@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/pipeline"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // TestSmokePackagesDurable guards a real defect: an image built with installed

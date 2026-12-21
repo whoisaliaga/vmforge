@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/render"
 )
 
 const testSectorSize = 2048

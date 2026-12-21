@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/build"
 )
 
 func TestEnsureBase(t *testing.T) {

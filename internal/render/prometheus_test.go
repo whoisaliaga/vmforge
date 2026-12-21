@@ -7,9 +7,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 func prometheusTemplateContext() topology.TemplateContext {

@@ -4,7 +4,7 @@ package llm
 import (
 	"context"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // FailureClass identifies the pipeline stage that rejected a generated spec.

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 func TestRunPromptRecordsAttemptsAndBlockedPolicyViolations(t *testing.T) {

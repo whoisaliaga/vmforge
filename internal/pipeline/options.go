@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // Options configures the directories used by build and verification pipelines.

@@ -7,9 +7,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 const k3sTestToken = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"

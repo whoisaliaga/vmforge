@@ -13,8 +13,8 @@ import (
 	"text/template"
 	"text/template/parse"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 //go:embed vmforge-actions.py

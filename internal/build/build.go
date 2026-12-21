@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // Options contains build paths and build-time cloud-init values.

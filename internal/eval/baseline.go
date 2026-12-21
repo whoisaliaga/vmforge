@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/pipeline"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/runner"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/runner"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 	"gopkg.in/yaml.v3"
 )
 

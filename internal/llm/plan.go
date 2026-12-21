@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/topology"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/topology"
 )
 
 const (

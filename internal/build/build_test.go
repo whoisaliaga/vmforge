@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 func TestBuildEndToEndOffline(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/eval"
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/eval"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 type dualGenerator struct{}

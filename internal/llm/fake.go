@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 // FakeResponse is one deterministic response returned by FakeGenerator.

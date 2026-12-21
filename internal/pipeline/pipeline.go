@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/policy"
-	"github.com/judainho/vmforge/internal/render"
-	"github.com/judainho/vmforge/internal/runner"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/policy"
+	"github.com/whoisaliaga/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/runner"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 // Result identifies the artifacts and verification verdict produced by RunBuild.

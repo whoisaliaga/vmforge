@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/render"
 )
 
 func decodeWriteFileListActions(t *testing.T, files []renderedWriteFile) []renderedAction {

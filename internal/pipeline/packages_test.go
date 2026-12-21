@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
 )
 
 func TestParsePackageVersions(t *testing.T) {

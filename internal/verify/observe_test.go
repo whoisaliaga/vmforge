@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 )
 
 func verifyFixtureOutputs() map[string]string {

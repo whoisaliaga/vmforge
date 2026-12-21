@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
 )
 
 func TestDefaultCatalogContainsDockerHostRole(t *testing.T) {

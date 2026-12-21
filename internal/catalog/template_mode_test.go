@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/judainho/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
 )
 
 func roleWithTemplateMode(modeLine string) fstest.MapFS {

@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/judainho/vmforge/internal/build"
-	"github.com/judainho/vmforge/internal/manifest"
-	"github.com/judainho/vmforge/internal/pipeline"
-	"github.com/judainho/vmforge/internal/spec"
-	"github.com/judainho/vmforge/internal/verify"
+	"github.com/whoisaliaga/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/manifest"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/verify"
 )
 
 func TestSmokeRealVM(t *testing.T) {

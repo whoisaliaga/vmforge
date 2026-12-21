@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/judainho/vmforge/internal/runner"
-	"github.com/judainho/vmforge/internal/spec"
+	"github.com/whoisaliaga/vmforge/internal/runner"
+	"github.com/whoisaliaga/vmforge/internal/spec"
 	"golang.org/x/crypto/ssh"
 )
 

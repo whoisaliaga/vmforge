@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/build"
+	"github.com/whoisaliaga/vmforge/internal/build"
 )
 
 type overlayInfo struct {

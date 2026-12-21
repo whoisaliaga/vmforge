@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/catalog"
-	"github.com/judainho/vmforge/internal/render"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/render"
 )
 
 func TestFromRoleDockerHost(t *testing.T) {

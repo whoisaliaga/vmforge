@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/judainho/vmforge/internal/catalog"
+	"github.com/whoisaliaga/vmforge/internal/catalog"
 )
 
 // Pinned from https://github.com/k3s-io/k3s/releases/download/v1.37.4+k3s1/sha256sum-amd64.txt

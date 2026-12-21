@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/judainho/vmforge/internal/llm"
-	"github.com/judainho/vmforge/internal/pipeline"
+	"github.com/whoisaliaga/vmforge/internal/llm"
+	"github.com/whoisaliaga/vmforge/internal/pipeline"
 )
 
 // VMForgeArm evaluates the typed-spec pipeline, including its bounded retries.

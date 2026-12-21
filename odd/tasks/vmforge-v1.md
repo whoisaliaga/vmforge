@@ -423,7 +423,7 @@ D10 (2026-12-19) — ADR-0016: base `ubuntu-24.04` pineada a URL fechada `https:
 
 D8 (2026-12-19) — ADR-0015 (supersede parcial de 0004): en la imagen cloud `ufw` está instalado y `ufw.service` enabled, `ufw.conf` trae `ENABLED=no` y `DEFAULT_INPUT_POLICY="DROP"`. El renderer puede emitir `runcmd` sólo con plantillas fijas y valores tipados (puerto int, proto enum); nunca texto libre de la spec.
 
-D7 (2026-12-19) — T3 cerrado (gentle-ai-worker): `go.mod` module `github.com/judainho/vmforge`; `cmd/vmforge` (`validate` funcional + stubs S9); `internal/spec` (parse estricto KnownFields, validación, claves SSH, CIDR); `internal/policy` (límites, default-deny, allowlist configurable). `go test ./...`: 3 paquetes OK; `go vet ./...` limpio. Commits ae713ac (docs) y e82840a (código).
+D7 (2026-12-19) — T3 cerrado (gentle-ai-worker): `go.mod` module `github.com/whoisaliaga/vmforge`; `cmd/vmforge` (`validate` funcional + stubs S9); `internal/spec` (parse estricto KnownFields, validación, claves SSH, CIDR); `internal/policy` (límites, default-deny, allowlist configurable). `go test ./...`: 3 paquetes OK; `go vet ./...` limpio. Commits ae713ac (docs) y e82840a (código).
 
 D6 (2026-12-19) — T2 cerrado: `docs/verification.md` v1 (contrato de verificación: 14 clases de check, allowlist base, política SSH, definición de "verificada" y de fallo de build). ADRs: 0012 (verificación sin privilegios por comportamiento), 0013 (clave de build efímera), 0014 (puerto declarado = firewall.allow; allowlist base 22/tcp any + 53 loopback). El mismo contrato y arnés para el brazo vmforge y el brazo base.
 
