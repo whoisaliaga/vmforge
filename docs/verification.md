@@ -54,7 +54,9 @@ Notas:
   udp/53   loopback  systemd-resolved
   ```
 
-  Un listener no-loopback que no esté en declarados ∪ allowlist base es un fallo.
+  Un listener no-loopback que no esté en declarados ∪ allowlist base es un fallo **solo si persiste en 5
+  observaciones consecutivas separadas por 1 s** (ADR-0033): los sockets UDP efímeros de vida < 1 s que crean
+  algunos servicios (medido en k3s) no cuentan.
 - **Derivada de la spec (ADR-0020):** si la spec declara al menos una interfaz `dhcp`, se tolera también
   `udp/68` no-loopback (cliente DHCP de systemd-networkd). Sin DHCP declarado, `udp/68` es no declarado.
 - Esto implementa S6 ("Puertos declarados escuchan, y los no declarados no") sin convertir servicios del
@@ -71,7 +73,7 @@ Notas:
     login root → debe ser rechazado; login por llave como cada usuario declarado → debe funcionar.
   - Firewall **por comportamiento desde el host** a través de `hostfwd` de QEMU: cada puerto declarado y
     permitido debe ser alcanzable; para el default-deny el arnés abre un socket temporal no declarado en un
-    puerto efímero de la VM que envía un banner conocido, y lo da por inalcanzable si el banner no llega
+    puerto de una lista fija **por debajo del rango efímero** (`32767…32764`, ADR-0033) que envía un banner conocido, y lo da por inalcanzable si el banner no llega
     (timeout/EOF/banner incorrecto). El connect solo no sirve: hostfwd acepta el TCP aunque el guest bloquee
     (ADR-0022).
   - El nombre de interfaz declarado se impone con Netplan `match` por MAC de QEMU + `set-name` (ADR-0021).
@@ -153,6 +155,7 @@ Notas:
 
 - Un nodo está listo cuando existe `boot-finished` **y** el marcador de acciones (`actions.ok`) si tiene
   acciones (nota en ADR-0002, ADR-0026). `actions.failed` es error de build con el nodo y el motivo.
+- El timeout duro de `WaitReady` es configurable y por defecto de 300 s (tiempos medidos: 10–28 s por nodo; ADR-0033).
 - La topología está lista cuando todos sus nodos lo están dentro del timeout duro. Si no, es **fallo de
   build** nombrando al nodo, no un check fallido.
 - El orden sale de `requires/provides` (orden topológico); los nodos independientes arrancan en paralelo hasta

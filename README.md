@@ -4,7 +4,12 @@
 
 El LLM rellena una **VMSpec tipada**; vmforge aplica políticas, construye la imagen con QEMU/KVM, comprueba el resultado por SSH y entrega un **manifest auditable**. El modelo no ejecuta comandos en el host ni puede introducir scripts libres en la especificación.
 
-v1 construye servidores y stacks de aplicación sobre **Ubuntu 24.04 (x86_64)**. El resultado es una imagen `.qcow2` independiente y un archivo `<imagen>.manifest.json` con la spec, hashes, versiones de paquetes, checks y tiempos.
+vmforge construye sobre **Ubuntu 24.04 (x86_64)** dos tipos de resultado:
+
+- **Una VM** (v1): una imagen `.qcow2` independiente y un `<imagen>.manifest.json` con la spec, hashes, versiones de paquetes, checks y tiempos.
+- **Una topología multi-VM** (v2): varias VMs en redes aisladas, compuestas con **roles de un catálogo curado** (`nginx-tls`, `docker-host`, `prometheus`, `node-exporter`, `k3s-server`, `k3s-agent`). Cada nodo produce su imagen y un `manifest.json` v2 describe la topología completa.
+
+En ambos casos `verified` exige que pasen los checks de la VM viva **y** los de la imagen tal como se entrega (arranque *as-built*). Guía para probarlo: [docs/guia-de-pruebas.md](docs/guia-de-pruebas.md).
 
 ## Cómo empezar
 
@@ -43,6 +48,7 @@ Las imágenes y manifests se escriben por defecto en el directorio actual. En v1
 - **KVM recomendado**: acceso de lectura/escritura a `/dev/kvm`. Si no está disponible, vmforge avisa y usa emulación de QEMU (TCG), considerablemente más lenta.
 - **Red** para la primera descarga de la imagen cloud y para instalar los paquetes declarados desde los repositorios de Ubuntu. La base queda en caché y su SHA-256 se vuelve a comprobar antes de cada uso.
 - **`LLM_API_KEY`** para los comandos que generan contenido con el LLM: `build "<prompt>"`, `spec` y `eval`. No se necesita para `build --from`, `validate`, `verify` ni `manifest`.
+- **Disco y memoria**: una imagen ocupa ~2 GB reales (10 GB virtuales) y un laboratorio de 3 nodos ~6 GB; el pico de RAM medido más alto fue ≈ 4 GB (k3s con 3 VMs). Usá `TMPDIR` y `VMFORGE_CACHE_DIR` en un disco real: `/tmp` suele ser RAM y se vacía al reiniciar.
 - **Modelo configurable**: `--model` tiene prioridad sobre `VMFORGE_MODEL`; si ambos están ausentes se usa `deepseek-v4.1-flash-1214-economy`.
 - **Endpoint OpenAI-compatible**: se usa `https://api.llmapi.ai/v1` por defecto. `LLM_BASE_URL` permite seleccionar otra raíz compatible; vmforge añade `/chat/completions`. Esta variable también permite apuntar los tests a un servidor `httptest`, sin red externa.
 
@@ -110,7 +116,7 @@ Pedidos fuera de estos roles (bases de datos, clústeres, SDN, etc.) siguen resp
 | `cmd/vmforge` | CLI con Cobra, argumentos, flags y presentación de resultados. |
 | `internal/spec` | Tipos de VMSpec, parseo YAML/JSON estricto y validación semántica. |
 | `internal/policy` | Límites de recursos, firewall deny-by-default y allowlist opcional de paquetes. |
-| `internal/render` | VMSpec → `user-data`, `meta-data` y `network-config` de cloud-init. |
+| `internal/render` | VMSpec y roles → `user-data`, `meta-data`, `network-config` de cloud-init y el intérprete fijo `vmforge-actions` (embebido). |
 | `internal/build` | Descarga y checksum de la base, overlay qcow2 y seed ISO9660 `CIDATA`. |
 | `internal/runner` | QEMU/KVM o TCG, port-forwards, readiness de cloud-init y cliente SSH. |
 | `internal/verify` | Derivación y ejecución de checks de paquetes, usuarios, servicios, puertos, firewall, SSH y red. |
@@ -255,7 +261,7 @@ La validación y la verificación son distintas: una spec puede ser válida y au
 
 El contrato completo, incluida la allowlist base y la semántica de puertos, está en [`docs/verification.md`](docs/verification.md).
 
-## Tests, smoke y CI
+## Tests y smoke
 
 ```bash
 # Suite rápida: unitarios, golden files y mocks; no requiere KVM ni API.

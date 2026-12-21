@@ -134,7 +134,7 @@ indicación.
 | **Ejemplo original**: Nginx, Docker, solo 22 y 443 | 1 | 23 + 23 | ≈ 67 s | puerto 80 cerrado |
 | Monitoreo: 2 exporters + Prometheus | 3 | 59 + 59 | ≈ 104 s | verify offline 59/59 en 42 s; ≈ 2,5 GB de RAM |
 | Multi-rol con plantillas y secretos | 3 | 60 + 60 | `[PENDIENTE: tiempo no registrado]` | verify offline 60 en 37 s (la topología de 3 VMs de referencia tardó ≈ 155 s) |
-| Kubernetes ligero (1 servidor + 2 agentes) | 3 | 63 + 63 | ≈ 130 s | 4/4 construcciones por la CLI verificadas tras las correcciones (más 6/6 en pruebas del worker); ≈ 4 GB de RAM |
+| Kubernetes ligero (1 servidor + 2 agentes) | 3 | 63 + 63 | 128–137 s | 10 construcciones verificadas tras las correcciones (4/4 por la CLI del parent y 6/6 del worker, ADR-0033); ≈ 4 GB de RAM |
 | Red L2 entre 3 VMs | 3 | 6 pares de ping | `[PENDIENTE: tiempo no registrado]` | 0 % de pérdida (RTT en ADR-0028) |
 
 *Tabla 2. Escenarios verificados con VMs reales.*
@@ -151,7 +151,7 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 | 3 | **Las imágenes de la v1 se entregaban sin paquetes ni firewall pese a `verified: true`** (3/3) | `sync` del guest + arranque as-built obligatorio (ADR-0032) |
 | 4 | `verify` de la v1 reinstalaba y reaplicaba, ocultando el defecto 3 | `verify` observa la imagen tal como se entregó |
 | 5 | `verify <ruta relativa>` fallaba (QEMU resuelve el backing file relativo al overlay) | ruta absoluta en `CreateOverlay` |
-| 6 | **`disk_gb` de la spec nunca se aplicaba** (el disco útil quedaba al tamaño de la imagen base y se llenaba) | redimensionado del overlay (imágenes de 10,0 GiB verificadas) |
+| 6 | **`disk_gb` de la spec nunca se aplicaba** (disco base de 3,5 GiB con raíz de 2,4 GiB y 4,8 MB libres: k3s llenaba el disco y fallaba con `ENOSPC`, ADR-0033) | redimensionado del overlay (imágenes de 10,0 GiB verificadas) |
 | 7 | Colisión de puerto del anfitrión entre dos asignadores: 16 de 2000 construcciones (0,8 %) | asignador único que retiene los sockets; 0 de 2000 |
 | 8 | La sonda de firewall usaba el primer puerto efímero (32768) | puertos fuera del rango efímero, con reintento |
 | 9 | Sockets UDP efímeros < 1 s contados como listeners | regla de estabilidad: 5 observaciones consecutivas |

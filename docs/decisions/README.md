@@ -14,7 +14,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0005](0005-linea-base-con-el-mismo-arnes.md) | Línea base con el mismo arnés | aceptada |
 | [0006](0006-reproducible-honesto.md) | "Reproducible" = auditable y re-ejecutable | aceptada |
 | [0007](0007-bucle-de-correccion-acotado.md) | Bucle de corrección acotado | aceptada |
-| [0008](0008-alcance-v1.md) | Alcance v1: v2/v3 fuera | aceptada |
+| [0008](0008-alcance-v1.md) | Alcance v1: v2/v3 fuera | aceptada (v2 superada por ADR-0025…0033; v3 sigue fuera) |
 | [0009](0009-llm-tras-interfaz.md) | LLM tras interfaz `SpecGenerator` | aceptada |
 | [0010](0010-un-solo-test-de-integracion.md) | Un solo test de integración (smoke) | aceptada |
 | [0011](0011-semilla-iso9660-cidata.md) | Semilla cloud-init: ISO9660 `CIDATA` generado por vmforge | aceptada |
@@ -38,6 +38,8 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0029](0029-presupuesto-de-recursos-del-host.md) | Presupuesto de recursos del host para topologías | aceptada (V5/V8b) |
 | [0030](0030-verificacion-v2-checks-por-rol.md) | Verificación v2: checks por rol y entre nodos | aceptada (V8a/V8b) |
 | [0031](0031-llm-catalogo-y-report-unsupported.md) | LLM: catálogo en el prompt, `submit_topology`, `report_unsupported` | aceptada (V9) |
+| [0032](0032-durabilidad-y-verificacion-as-built.md) | Durabilidad (`sync`) y verificación as-built obligatoria; `verified` exige VM viva e imagen entregada | aceptada |
+| [0033](0033-verificacion-robusta-disco-puertos-estabilidad.md) | Verificación robusta: `disk_gb` aplicado, puertos sin colisión, sonda default-deny bajo el rango efímero, listeners estables | aceptada |
 | [0033](0033-verificacion-robusta-disco-puertos-estabilidad.md) | Verificación robusta: disco real, puertos sin colisión y listeners estables | aceptada |
 | [0032](0032-durabilidad-y-verificacion-as-built.md) | Imágenes entregadas: `sync` y verificación «tal como salió» | aceptada (1-3; el 3 decidido por el usuario) |
 
@@ -49,3 +51,5 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 - **Alternativas descartadas**: qué se evaluó y por qué no.
 
 Un ADR no se reescribe cuando cambia la decisión: se agrega uno nuevo que la reemplaza.
+
+**Nota sobre el ADR-0008:** fijó el alcance de la v1 y dejó la v2 fuera. Esa exclusión quedó superada por la v2 (ADR-0025 a 0033: catálogo de roles, topologías multi-VM y verificación entre nodos); la v3 (laboratorios de seguridad) sigue fuera de alcance.

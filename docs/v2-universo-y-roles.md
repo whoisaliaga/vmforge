@@ -1,6 +1,13 @@
 # v2 — El universo de despliegues, roles y topologías
 
-**Estado:** propuesta de diseño · 2026-12-19 · documento de estudio (ver ADR-0025…0031)
+**Estado:** diseño **implementado** (v2) · actualizado 2026-12-20 · documento de estudio (ver ADR-0025…0033)
+
+> **Qué quedó construido y qué no.** Implementado y verificado con VMs reales: catálogo de roles como datos, acciones
+> tipadas con intérprete fijo, topologías multi-VM con redes aisladas, verificación por rol y entre nodos, planner
+> del LLM y manifest v2. Roles disponibles: `node-exporter`, `docker-host`, `nginx-tls`, `prometheus`, `k3s-server`
+> y `k3s-agent`. **No incluido:** `onos` (ONOS y OpenStack se usan abajo solo como *ejemplos ilustrativos* del
+> diseño; el YAML de `onos-controller` de este documento es un boceto, no un rol existente) y la v3. La lista
+> vigente de roles está en el README.
 
 ## 1. Por qué NO una lista de productos
 
