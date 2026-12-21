@@ -23,7 +23,7 @@ imagen **tal como se entrega**, y `verified` exige que pasen tanto la VM viva co
 Con 14 paquetes (11 643 líneas de código de producción y 17 363 de pruebas, 320 funciones de test) se construyeron y
 verificaron con VMs reales: un servidor web con TLS y Docker, un laboratorio de monitoreo (Prometheus y exporters,
 3 VMs) y un clúster Kubernetes ligero (k3s, 1 servidor y 2 agentes), con 59 a 63 checks por construcción más otros
-tantos sobre la imagen entregada. El proceso de verificación independiente descubrió **al menos doce defectos reales**,
+tantos sobre la imagen entregada. El proceso de verificación independiente descubrió **al menos trece defectos reales**,
 entre ellos que las imágenes de la primera versión se entregaban sin los paquetes ni el firewall que el propio
 build había verificado. **No se ha medido todavía el desempeño del modelo de lenguaje real** (`[PENDIENTE]`,
 sección 7).
@@ -158,13 +158,14 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 | 10 | Los archivos de plantilla se escribían con modo `0644` (un secreto quedaría legible) | modos cerrados y regla sobre el árbol de la plantilla |
 | 11 | El multicast de QEMU se une a la interfaz física (fuga a la LAN) | conmutador L2 propio sobre loopback |
 | 12 | `VMFORGE_CACHE_DIR` era ignorada por la CLI; `as_built_verified:false` se omitía del JSON | corregidos con prueba |
+| 13 | **`sudo: true` nunca podía pasar la verificación**: el renderer daba sudo solo por `sudoers`, no por el grupo `sudo` que el verificador exige (afectaba a 10 de las 30 specs de referencia); hallado en el primer `build` con el LLM real | `groups: [sudo]` además de la regla `NOPASSWD` (ADR-0036); `verified: true` 16 + 16 con el LLM real |
 
 *Tabla 3. Defectos encontrados por la verificación independiente.*
 
 ## 7. Discusión y limitaciones
 
 - **Sin evaluación con el modelo real.** La suite (30 prompts) y el brazo de línea base existen y se probaron con
-  planners simulados, pero **la evaluación no se ha corrido con la API real** (solo una llamada de `spec`, validada el 2026-12-20: spec válida, USD 0,000482, con un `sudo: true` no solicitado); por tanto no hay aún tasa de éxito al primer
+  planners simulados, pero **la evaluación no se ha corrido con la API real** (solo se validaron, el 2026-12-20, una llamada de `spec` —USD 0,000482, con un `sudo: true` no solicitado— y un `build` completo con el LLM real: `verified: true`, 16 + 16 checks, USD 0,000227); por tanto no hay aún tasa de éxito al primer
   intento, reintentos medios ni costo por imagen verificada `[PENDIENTE]`. La línea base multi-VM
   y la ablación de tres brazos (base, base + bucle, vmforge) quedaron definidas en ADR-0034 y 0035, pero no
   implementadas.

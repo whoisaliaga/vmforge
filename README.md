@@ -37,7 +37,8 @@ Definiciones, criterios de refutación y plan de análisis: [docs/hipotesis.md](
 | Alcance y diseño de la evaluación (ADR-0034, 0035) | **definido y aprobado** |
 | Implementación de la evaluación de tres brazos (V11) | pendiente |
 | `spec` con la API real | validado una vez (2026-12-20): spec válida, USD 0,0005 por llamada |
-| `build` con LLM real, piloto y corrida completa | pendiente |
+| `build` con LLM real | validado una vez (2026-12-20): `verified: true`, 16 + 16 checks, USD 0,0002; destapó un defecto real (ADR-0036) |
+| Piloto y corrida completa de la evaluación | pendiente |
 | Resultados y veredicto de H1–H6 | **ninguno todavía**: [docs/resultados/](docs/resultados/README.md) está vacío |
 
 Lo que hoy está demostrado es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos), no que sea **mejor** que la alternativa; esa es la pregunta que la evaluación debe responder.
