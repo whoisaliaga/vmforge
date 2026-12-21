@@ -20,7 +20,7 @@ vmforge es **a la vez** un proyecto de investigación y un sistema de software. 
 | [guia-de-pruebas.md](guia-de-pruebas.md) | Cómo probar cada ejemplo y qué resultado esperar |
 | [verification.md](verification.md) | El contrato de verificación: qué se comprueba y cómo |
 | [v2-universo-y-roles.md](v2-universo-y-roles.md) | Diseño de roles y topologías |
-| [decisions/](decisions/README.md) | 35 ADR: cada decisión técnica con su contexto y alternativas |
+| [decisions/](decisions/README.md) | 37 ADR: cada decisión técnica con su contexto y alternativas |
 
 ## Cómo se relacionan
 
@@ -36,4 +36,4 @@ vmforge es **a la vez** un proyecto de investigación y un sistema de software. 
 
 - La documentación está en español; el código, los tests y los YAML, en inglés.
 - Un ADR no se reescribe: si una decisión cambia, se agrega otro que la reemplaza o enmienda.
-- Las cifras del informe salen de mediciones registradas; lo que falta se marca `[PENDIENTE]`.
+- Las cifras del informe salen de mediciones registradas; lo que no se midió se declara como no registrado.

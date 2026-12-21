@@ -1,7 +1,7 @@
 # Resultados de la evaluación
 
-**Estado: sin datos.** La evaluación aún no se corrió con la API real. Este directorio se llena en las fases F2
-(piloto) y F3 (corrida completa) de [alcance.md](../alcance.md#7-estrategia-fases-y-criterio-de-cierre).
+**Este directorio está reservado para la evaluación experimental**, que no se ejecutó en esta entrega: no hay datos
+ni resultados. Se llenará en las fases F2 (piloto) y F3 (corrida completa) de [alcance.md](../alcance.md#7-estrategia-fases-y-criterio-de-cierre).
 
 ## Qué va a contener
 

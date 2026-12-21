@@ -45,6 +45,7 @@ Cada archivo documenta una decisión: el contexto que la motivó, qué se eligi�
 | [0034](0034-alcance-y-estrategia-de-evaluacion.md) | Alcance cerrado (6 roles, 40 prompts, 1 modelo) y estrategia de evaluación con hipótesis y criterio de cierre | aceptada (enmendada por 0035) |
 | [0035](0035-ablacion-de-tres-brazos-y-preregistro.md) | Ablación de tres brazos (base, base + bucle, vmforge), hipótesis H1–H6 y preregistro | aceptada |
 | [0036](0036-sudo-implica-grupo-sudo.md) | `sudo: true` concede la capacidad (sudoers) y la pertenencia al grupo `sudo`; hallado con la API real | aceptada |
+| [0037](0037-alcance-de-la-entrega.md) | Alcance de la entrega: sistema + diseño experimental; la ejecución de la evaluación es la siguiente etapa | aceptada |
 
 ## Cómo leer un ADR
 

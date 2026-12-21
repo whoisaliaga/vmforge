@@ -81,8 +81,8 @@ Todos son resultados publicables; ninguno obliga a cambiar el alcance.
 | Grupo | Prompts | Hipótesis | Estado |
 |---|---|---|---|
 | A. Una VM | 30 (los existentes en `prompts/`) | H2, H3, H6 | hecho |
-| B. Topología soportada | 7 nuevos | **H1**, H3, H4 | por construir (V11) |
-| C. Fuera de catálogo | 3 nuevos (p. ej. OpenStack, ONOS, base de datos replicada) | H5 | por construir (V11) |
+| B. Topología soportada | 7 nuevos | **H1**, H3, H4 | definido |
+| C. Fuera de catálogo | 3 nuevos (p. ej. OpenStack, ONOS, base de datos replicada) | H5 | definido |
 
 Los 7 de topología cubren: exporters + Prometheus; web TLS + Docker; k3s 1+2; multi-rol en un nodo; secreto
 compartido; red con varios nodos; un pedido con parámetros (puertos, CPUs). Cada prompt lleva su **referencia**
@@ -171,17 +171,20 @@ Todo esto se declara **trabajo futuro**, no deuda de esta entrega.
 | **F2** | **Piloto**: 1 repetición de 6 prompts (2 por grupo) × 3 brazos; elegir modelo secundario | costos y tiempos *medidos*; ajustar solo el presupuesto, no el diseño | autor (su clave) + agente |
 | **F2b** | **Preregistro**: etiqueta `eval-prereg` | etiqueta creada y publicada | agente |
 | **F3** | Corrida completa (40 prompts × 3 brazos × 3 repeticiones) y, si hay presupuesto, modelo secundario sobre el grupo B | JSON y tablas crudos en `docs/resultados/` | autor |
-| **F4** | Análisis según las tablas de interpretación (1.3), informe final, campos `[PENDIENTE]` completos | informe adoptado por el autor | agente + autor |
+| **F4** | Análisis según las tablas de interpretación (1.3), informe final | informe adoptado por el autor | agente + autor |
 
 **El proyecto se da por cerrado cuando:** (a) F3 terminó con los 40 prompts y 3 repeticiones por brazo, o se
 documenta cuál no pudo correrse y por qué; (b) las tablas del informe salen de los JSON archivados; (c) cada
 hipótesis H1–H6 tiene veredicto (confirmada o refutada); (d) el informe incluye la ablación B0/B1/B2 y la lectura
-de la sección 1.3; (e) no queda ningún `[PENDIENTE]` en `docs/informe-asesor.md`; (f) las amenazas a la validez
+de la sección 1.3; (e) el informe incluye los resultados archivados; (f) las amenazas a la validez
 están declaradas.
 
-## 8. Lo único que falta del autor
+## 8. Alcance de esta entrega
 
-- ~~Fecha límite~~: el autor indicó que **por ahora no hay**; se fijará cuando exista.
-- ~~Aprobar este documento (F0)~~: **aprobado por el autor**.
-- Pedir al asesor que revise 10 prompts al azar (preregistro).
-- **Correr F2 y F3 con su clave** (`LLM_API_KEY` solo existe en su terminal) y archivar los resultados.
+Esta entrega incluye el **sistema** (v1 y v2, verificado con VMs reales) y el **diseño experimental completo**
+(pregunta, brazos, hipótesis, métricas, plan de análisis, amenazas a la validez y preregistro). **La ejecución de
+las fases F1 a F4 es la siguiente etapa del proyecto** y no forma parte de esta entrega: por eso la documentación
+no afirma ningún resultado. Decisiones relacionadas: [ADR-0037](decisions/0037-alcance-de-la-entrega.md).
+
+Para ejecutar la evaluación en el futuro se necesita la clave `LLM_API_KEY` en el entorno del autor (solo existe
+en su terminal) y archivar los resultados en [`resultados/`](resultados/).

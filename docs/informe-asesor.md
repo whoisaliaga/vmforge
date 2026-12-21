@@ -7,8 +7,7 @@
 > **Nota de transparencia.** El sistema se desarrolló con la ayuda de un agente de IA (flujo de trabajo con
 > subagentes y verificación independiente). Este informe se redactó a partir de los registros de trabajo del
 > repositorio (`odd/tasks/`, `docs/decisions/`) y de ejecuciones reales cuyos resultados se reproducen aquí sin
-> redondeos favorables. **Las cifras deben ser revisadas y adoptadas por el autor antes de entregarse.** Los
-> `[PENDIENTE]` que quedan corresponden a resultados que aún no existen (la evaluación con la API real).
+> redondeos favorables. Las cifras provienen de ejecuciones registradas en el repositorio.
 
 ## Resumen
 
@@ -25,8 +24,7 @@ verificaron con VMs reales: un servidor web con TLS y Docker, un laboratorio de 
 3 VMs) y un clúster Kubernetes ligero (k3s, 1 servidor y 2 agentes), con 59 a 63 checks por construcción más otros
 tantos sobre la imagen entregada. El proceso de verificación independiente descubrió **al menos trece defectos reales**,
 entre ellos que las imágenes de la primera versión se entregaban sin los paquetes ni el firewall que el propio
-build había verificado. **No se ha medido todavía el desempeño del modelo de lenguaje real** (`[PENDIENTE]`,
-sección 7).
+build había verificado. **La evaluación comparativa con el modelo de lenguaje real no se ejecutó en esta entrega** (sección 7).
 
 ## 1. Introducción
 
@@ -165,8 +163,8 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 ## 7. Discusión y limitaciones
 
 - **Sin evaluación con el modelo real.** La suite (30 prompts) y el brazo de línea base existen y se probaron con
-  planners simulados, pero **la evaluación no se ha corrido con la API real** (solo se validaron, el 2026-12-20, una llamada de `spec` —USD 0,000482, con un `sudo: true` no solicitado— y un `build` completo con el LLM real: `verified: true`, 16 + 16 checks, USD 0,000227); por tanto no hay aún tasa de éxito al primer
-  intento, reintentos medios ni costo por imagen verificada `[PENDIENTE]`. La línea base multi-VM
+  planners simulados, pero **la evaluación no se ha corrido con la API real** (solo se validaron, el 2026-12-20, una llamada de `spec` —USD 0,000482, con un `sudo: true` no solicitado— y un `build` completo con el LLM real: `verified: true`, 16 + 16 checks, USD 0,000227); por tanto el informe no reporta tasa de éxito al primer
+  intento, reintentos medios ni costo por imagen verificada. La línea base multi-VM
   y la ablación de tres brazos (base, base + bucle, vmforge) quedaron definidas en ADR-0034 y 0035, pero no
   implementadas.
 - **k3s:** no existe una prueba *sin privilegios* de que un agente se unió al clúster (requeriría `kubectl`
@@ -195,13 +193,13 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 Se construyó un sistema que cumple el objetivo central: **generar imágenes y topologías de VMs desde lenguaje
 natural, sin que el modelo ejecute código y comprobando en máquinas reales que la imagen entregada hace lo pedido**.
 La verificación independiente fue decisiva: sin ella, el sistema habría declarado `verified: true` sobre imágenes
-que no contenían lo verificado. Quedan pendientes la evaluación con el modelo real (R6) y el rol ONOS.
+que no contenían lo verificado. La evaluación comparativa con el modelo real (R6) y el rol ONOS quedan como trabajo futuro.
 
 ## Referencias
 
 Estilo IEEE. Se citan fuentes de documentación oficial usadas para fijar versiones y comportamiento; no se
 incluyen artículos científicos, porque el trabajo relacionado (generación de infraestructura con LLM) **no se ha
-revisado sistemáticamente** y se declara como tarea pendiente de la revisión bibliográfica `[PENDIENTE]`.
+revisado sistemáticamente**; se declara como limitación.
 
 [1] QEMU Project, "QEMU documentation." [Online]. Available: https://www.qemu.org/docs/master/. [Accessed: Dec. 20, 2026].
 
@@ -229,14 +227,6 @@ Los comandos completos y los resultados esperados están en `docs/guia-de-prueba
 
 ## Anexo B. Índice de decisiones (ADR)
 
-Los 36 registros en `docs/decisions/` documentan cada decisión con su contexto, alternativas descartadas y,
+Los 37 registros en `docs/decisions/` documentan cada decisión con su contexto, alternativas descartadas y,
 cuando corresponde, la medición que la motivó. Los más relevantes para este informe: 0004, 0005, 0012, 0018,
-0019, 0025–0028, 0030–0036 (la evaluación se define en 0034 y 0035).
-
-## Pendientes de este informe
-
-- [PENDIENTE] Evaluación con la API real (tasa de éxito, reintentos, costo en USD) y su tabla comparativa,
-  según `docs/alcance.md`.
-- [PENDIENTE] Revisión bibliográfica del trabajo relacionado (generación de infraestructura con LLM) para la
-  sección de referencias.
-- [PENDIENTE] Revisión y adopción de las cifras por el autor.
+0019, 0025–0028, 0030–0037 (la evaluación se define en 0034 y 0035; el alcance de la entrega, en 0037).

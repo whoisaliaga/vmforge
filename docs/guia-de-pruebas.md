@@ -1,6 +1,6 @@
 # Guía de pruebas de vmforge
 
-**Estado:** 2026-12-20 · todo lo de esta guía fue verificado con VMs reales (QEMU/KVM) salvo lo marcado como pendiente.
+**Estado:** 2026-12-20 · todo lo de esta guía fue verificado con VMs reales (QEMU/KVM) salvo lo marcado como no incluido.
 
 ## 0. Preparación (una vez)
 
@@ -50,7 +50,7 @@ con `unsupported: <motivo>` y los roles más cercanos (exit 1, sin arrancar ning
 ## 3. Roles disponibles
 
 `node-exporter`, `docker-host`, `nginx-tls`, `prometheus`, `k3s-server`, `k3s-agent`. **ONOS** (SDN) está
-**pendiente**; ver el estado en `odd/tasks/vmforge-v2-topologias.md` (tarea V10b-3).
+**no incluido en esta entrega**; ver el estado en `odd/tasks/vmforge-v2-topologias.md` (tarea V10b-3).
 
 ## 4. Límites conocidos (honestos)
 

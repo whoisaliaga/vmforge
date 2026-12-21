@@ -1,12 +1,12 @@
 # vmforge
 
-![license](https://img.shields.io/badge/license-MIT-blue) ![go](https://img.shields.io/badge/go-1.27-00ADD8) ![platform](https://img.shields.io/badge/platform-QEMU%2FKVM-orange) ![status](https://img.shields.io/badge/evaluation-in%20progress-yellow)
+![license](https://img.shields.io/badge/license-MIT-blue) ![go](https://img.shields.io/badge/go-1.27-00ADD8) ![platform](https://img.shields.io/badge/platform-QEMU%2FKVM-orange) ![status](https://img.shields.io/badge/system-verified%20in%20real%20VMs-brightgreen)
 
 **De una descripción en lenguaje natural a una imagen Linux verificada en una VM real.**
 
 El LLM rellena una **VMSpec tipada**; vmforge aplica políticas, construye la imagen con QEMU/KVM, comprueba el resultado por SSH y entrega un **manifest auditable**. El modelo no ejecuta comandos en el host ni puede introducir scripts libres en la especificación.
 
-> **In English.** vmforge turns a natural-language request into Linux VM images (or multi-VM topologies) built with QEMU/KVM and **verified in real VMs**, with an auditable manifest. The LLM never executes anything: it only picks and parameterizes roles from a curated catalog, and a fixed fail-closed interpreter does the work. It is both a working tool (Go, 14 packages, 300+ tests, real-VM smoke tests) and a research project asking whether that restriction beats free-form scripts under the same verification harness; the experimental design (3-arm ablation, preregistered hypotheses) is defined, the evaluation is **not yet run**. Docs are in Spanish.
+> **In English.** vmforge turns a natural-language request into Linux VM images (or multi-VM topologies) built with QEMU/KVM and **verified in real VMs**, with an auditable manifest. The LLM never executes anything: it only picks and parameterizes roles from a curated catalog, and a fixed fail-closed interpreter does the work. It is both a working tool (Go, 14 packages, 300+ tests, real-VM smoke tests) and a research project asking whether that restriction beats free-form scripts under the same verification harness; the experimental design (3-arm ablation, hypotheses H1–H6) is defined; running the full evaluation is the next stage and no results are claimed. Docs are in Spanish.
 
 Este repositorio es **a la vez un sistema de software y un proyecto de investigación**: el código implementa el método y la documentación define cómo se evalúa si el método es mejor que la alternativa.
 
@@ -33,19 +33,17 @@ Para que la respuesta sea atribuible al catálogo (y no solo a verificar y reint
 
 Definiciones, criterios de refutación y plan de análisis: [docs/hipotesis.md](docs/hipotesis.md). Alcance, fases y criterio de cierre: [docs/alcance.md](docs/alcance.md).
 
-### Estado (honesto)
+### Alcance de esta entrega
 
-| Parte | Estado |
+| Parte | Situación |
 |---|---|
-| Sistema: v1 (una VM) y v2 (topologías, 6 roles) | **construido y verificado con VMs reales** |
-| Alcance y diseño de la evaluación (ADR-0034, 0035) | **definido y aprobado** |
-| Implementación de la evaluación de tres brazos (V11) | pendiente |
-| `spec` con la API real | validado una vez (2026-12-20): spec válida, USD 0,0005 por llamada |
-| `build` con LLM real | validado una vez (2026-12-20): `verified: true`, 16 + 16 checks, USD 0,0002; destapó un defecto real (ADR-0036) |
-| Piloto y corrida completa de la evaluación | pendiente |
-| Resultados y veredicto de H1–H6 | **ninguno todavía**: [docs/resultados/](docs/resultados/README.md) está vacío |
+| Sistema: v1 (una VM) y v2 (topologías, 6 roles) | **incluido y verificado con VMs reales** |
+| Diseño experimental: pregunta, 3 brazos, hipótesis H1–H6, plan de análisis y preregistro (ADR-0034, 0035) | **incluido** |
+| `spec` y `build` con un LLM real | **validados** (2026-12-20); el primer `build` destapó un defecto real, corregido en el ADR-0036 |
+| Ejecución de la evaluación completa (40 prompts × 3 brazos × 3 repeticiones) | **siguiente etapa**, fuera de esta entrega |
+| Resultados y veredicto de H1–H6 | **no se afirma ninguno**: la evaluación no se ejecutó |
 
-Lo que hoy está demostrado es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos), no que sea **mejor** que la alternativa; esa es la pregunta que la evaluación debe responder.
+Lo demostrado en esta entrega es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos). Que sea **mejor** que la alternativa es la pregunta que el diseño experimental deja formulada para la siguiente etapa.
 
 ## Ejemplo de ejecución real
 
@@ -75,8 +73,8 @@ as-built: 16 passed, 0 failed
 | `examples/` | Specs y topologías de ejemplo ejecutables |
 | `prompts/` | Suite de evaluación (30 prompts de una VM con su spec de referencia) |
 | `docs/` | Documentación; empezá por [docs/README.md](docs/README.md) |
-| `docs/decisions/` | 35 decisiones de arquitectura y de investigación (ADR) |
-| `docs/resultados/` | Datos crudos y tablas de la evaluación (aún sin datos) |
+| `docs/decisions/` | 37 decisiones de arquitectura y de investigación (ADR) |
+| `docs/resultados/` | Reservado para los datos de la evaluación y sus reglas |
 | `odd/` | Bitácora de desarrollo (tareas y decisiones); ver [odd/README.md](odd/README.md) |
 | `CITATION.cff` | Cómo citar este trabajo |
 
@@ -374,7 +372,8 @@ No hay CI en GitHub Actions (se retiró para no consumir cuota). Las comprobacio
 
 v1 cubre servidores Linux y stacks de aplicación. v2 suma catálogo curado de roles, topologías multi-VM con redes aisladas en userspace, verificación por rol y entre nodos, y re-verificación offline desde las imágenes guardadas. Quedan fuera de esta entrega:
 
-- **v2 pendiente:** más roles curados (T1) —hoy existen `node-exporter`, `prometheus`, `nginx-tls`, `docker-host`, `k3s-server` y `k3s-agent`, así que los pedidos que no encajan en el catálogo responden `unsupported`— y la suite de evaluación v2 con la API real.
+- **Más roles curados (T1):** hoy existen `node-exporter`, `prometheus`, `nginx-tls`, `docker-host`, `k3s-server` y `k3s-agent`; los pedidos que no encajan en el catálogo responden `unsupported`.
+- **Ejecución de la evaluación experimental** con la API real, según [docs/alcance.md](docs/alcance.md).
 - **Rol ONOS (clúster SDN):** diseñado pero no incluido en esta entrega (requiere medir el artefacto, ampliar la lista de hosts de descarga permitidos y evaluar sus requisitos de memoria). OpenStack completo queda fuera por tamaño: no entra en el equipo de referencia (14 GB de RAM).
 - **v3:** laboratorios de seguridad aislados con debilidades didácticas de un catálogo cerrado.
 

@@ -33,7 +33,7 @@ puede crecer (más roles, más modelos) o encogerse (evaluar solo lo fácil) sin
 - Se pierde generalidad a propósito (un modelo, un equipo, 6 roles); se declara como amenaza a la validez.
 - El grupo C permite medir también el rechazo correcto, no solo el éxito.
 - El prompt del brazo base se congela **antes** de ver resultados para no afinarlo a posteriori.
-- V11 deja de ser «pendiente abierta» y pasa a ser la fase F1 de una estrategia con cierre.
+- V11 deja de ser una cuestión abierta y pasa a ser la fase F1 de una estrategia con cierre.
 
 ## Alternativas descartadas
 

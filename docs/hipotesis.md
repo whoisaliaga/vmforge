@@ -1,7 +1,6 @@
 # Hipótesis de la investigación
 
-**Estado de este documento:** definido · 2026-12-20 · **ninguna hipótesis ha sido contrastada todavía** (no hay
-datos de la evaluación). Alcance y fases: [alcance.md](alcance.md). Decisiones: [ADR-0034](decisions/0034-alcance-y-estrategia-de-evaluacion.md)
+**Estado de este documento:** definido · 2026-12-20 · **ninguna hipótesis ha sido contrastada** (la evaluación no se ejecutó en esta entrega). Alcance y fases: [alcance.md](alcance.md). Decisiones: [ADR-0034](decisions/0034-alcance-y-estrategia-de-evaluacion.md)
 y [ADR-0035](decisions/0035-ablacion-de-tres-brazos-y-preregistro.md).
 
 ## 1. Pregunta de investigación
@@ -135,12 +134,12 @@ Resumen; el detalle y las mitigaciones están en [alcance.md §6](alcance.md#6-a
 
 | Hipótesis | Datos | Veredicto |
 |---|---|---|
-| H1 | ninguno | pendiente |
-| H2 | ninguno | pendiente |
-| H3 | ninguno | pendiente |
-| H4 | ninguno | pendiente |
-| H5 | ninguno | pendiente |
-| H6 | ninguno | pendiente |
+| H1 | ninguno | no evaluada |
+| H2 | ninguno | no evaluada |
+| H3 | ninguno | no evaluada |
+| H4 | ninguno | no evaluada |
+| H5 | ninguno | no evaluada |
+| H6 | ninguno | no evaluada |
 
 Esta tabla se actualiza solo cuando existan resultados archivados en [`resultados/`](resultados/).
 
@@ -149,4 +148,4 @@ Esta tabla se actualiza solo cuando existan resultados archivados en [`resultado
 Antes de la evaluación existe evidencia de **ingeniería**, no de contraste: el sistema construyó y verificó con VMs
 reales un servidor web con TLS y Docker, un laboratorio de monitoreo (3 VMs) y un clúster k3s (3 VMs), y la
 verificación independiente descubrió defectos reales (documentados en el [informe](informe-asesor.md), §6.1).
-Eso muestra que el método **funciona**, no que sea **mejor** que la alternativa; esa es la pregunta pendiente.
+Eso muestra que el método **funciona**, no que sea **mejor** que la alternativa; esa es la pregunta que el diseño experimental deja formulada.
