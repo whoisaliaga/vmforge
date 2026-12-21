@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "Si usás este trabajo, citalo con estos datos."
+title: "vmforge: generación y verificación de imágenes de máquinas virtuales Linux a partir de lenguaje natural"
+type: software
+authors:
+  - name: "whoisaliaga"
+    email: "juda.aliaga@proton.me"
+repository-code: "https://github.com/whoisaliaga/vmforge"
+license: MIT
+abstract: >-
+  Herramienta y estudio experimental sobre si un LLM restringido a un catálogo curado de roles genera
+  infraestructura verificable con mejor éxito y costo que generar scripts libres bajo el mismo arnés de
+  verificación. Las imágenes se construyen con QEMU/KVM y se verifican en VMs reales.
+keywords:
+  - infrastructure as code
+  - LLM
+  - QEMU
+  - verification
+  - virtual machines

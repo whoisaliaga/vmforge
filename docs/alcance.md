@@ -1,6 +1,6 @@
 # Alcance del proyecto de investigación
 
-**Estado:** definido (versión 2) · 2026-12-20 · decisiones tomadas por el agente por delegación expresa del autor;
+**Estado:** definido (versión 2) y **aprobado por el autor (F0 cumplida)** · 2026-12-20 · sin fecha límite fijada · decisiones tomadas por el agente por delegación expresa del autor;
 la **pregunta de investigación fue aprobada por el autor**. Registro técnico:
 [ADR-0034](decisions/0034-alcance-y-estrategia-de-evaluacion.md) y su enmienda
 [ADR-0035](decisions/0035-ablacion-de-tres-brazos-y-preregistro.md).
@@ -181,6 +181,7 @@ están declaradas.
 
 ## 8. Lo único que falta del autor
 
-- **Fecha límite** de entrega `[PENDIENTE]`.
-- **Aprobar este documento** (F0) y pedir al asesor que revise 10 prompts.
+- ~~Fecha límite~~: el autor indicó que **por ahora no hay**; se fijará cuando exista.
+- ~~Aprobar este documento (F0)~~: **aprobado por el autor**.
+- Pedir al asesor que revise 10 prompts al azar (preregistro).
 - **Correr F2 y F3 con su clave** (`LLM_API_KEY` solo existe en su terminal) y archivar los resultados.

@@ -4,6 +4,58 @@
 
 El LLM rellena una **VMSpec tipada**; vmforge aplica políticas, construye la imagen con QEMU/KVM, comprueba el resultado por SSH y entrega un **manifest auditable**. El modelo no ejecuta comandos en el host ni puede introducir scripts libres en la especificación.
 
+Este repositorio es **a la vez un sistema de software y un proyecto de investigación**: el código implementa el método y la documentación define cómo se evalúa si el método es mejor que la alternativa.
+
+## Proyecto de investigación
+
+> **¿Puede un LLM, restringido a elegir y parametrizar roles de un catálogo curado, generar infraestructura verificable con una tasa de éxito y un costo mejores que generar scripts libres bajo el mismo arnés de verificación?**
+
+Para que la respuesta sea atribuible al catálogo (y no solo a verificar y reintentar), la evaluación compara **tres brazos**:
+
+| Brazo | Catálogo | Verificación en VMs reales + reintentos |
+|---|---|---|
+| **B0 — Base**: un script del LLM | no | no |
+| **B1 — Base + bucle**: scripts libres con el mismo feedback y máx. 3 intentos | no | sí |
+| **B2 — vmforge** | sí | sí |
+
+| Hipótesis | Enunciado (resumen) |
+|---|---|
+| **H1** (principal) | En topologías multi-VM, B2 tiene mayor éxito total que B1 |
+| H2 | En una VM, B2 no es peor que B1 |
+| H3 | Verificar y reintentar mejora el éxito (B1 > B0) |
+| H4 | El costo por imagen verificada de B2 no supera al de B1 |
+| H5 | B2 responde `unsupported` ante lo que está fuera del catálogo |
+| H6 | B1 viola más la política de seguridad que B2 |
+
+Definiciones, criterios de refutación y plan de análisis: [docs/hipotesis.md](docs/hipotesis.md). Alcance, fases y criterio de cierre: [docs/alcance.md](docs/alcance.md).
+
+### Estado (honesto)
+
+| Parte | Estado |
+|---|---|
+| Sistema: v1 (una VM) y v2 (topologías, 6 roles) | **construido y verificado con VMs reales** |
+| Alcance y diseño de la evaluación (ADR-0034, 0035) | **definido y aprobado** |
+| Implementación de la evaluación de tres brazos (V11) | pendiente |
+| Piloto y corrida completa con la API real | pendiente |
+| Resultados y veredicto de H1–H6 | **ninguno todavía**: [docs/resultados/](docs/resultados/README.md) está vacío |
+
+Lo que hoy está demostrado es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos), no que sea **mejor** que la alternativa; esa es la pregunta que la evaluación debe responder.
+
+## Mapa del repositorio
+
+| Ruta | Contenido |
+|---|---|
+| `cmd/`, `internal/` | Código Go del sistema (CLI, catálogo, topologías, verificación, planner, evaluación) |
+| `examples/` | Specs y topologías de ejemplo ejecutables |
+| `prompts/` | Suite de evaluación (30 prompts de una VM con su spec de referencia) |
+| `docs/` | Documentación; empezá por [docs/README.md](docs/README.md) |
+| `docs/decisions/` | 35 decisiones de arquitectura y de investigación (ADR) |
+| `docs/resultados/` | Datos crudos y tablas de la evaluación (aún sin datos) |
+| `odd/` | Bitácora de desarrollo (tareas y decisiones) |
+| `CITATION.cff` | Cómo citar este trabajo |
+
+## El sistema
+
 vmforge construye sobre **Ubuntu 24.04 (x86_64)** dos tipos de resultado:
 
 - **Una VM** (v1): una imagen `.qcow2` independiente y un `<imagen>.manifest.json` con la spec, hashes, versiones de paquetes, checks y tiempos.
@@ -308,7 +360,11 @@ El índice de las 24 decisiones de arquitectura está en [`docs/decisions/`](doc
 
 ## Alcance de la investigación
 
-Pregunta, hipótesis, métricas, suite de evaluación y criterio de cierre: [docs/alcance.md](docs/alcance.md) ([ADR-0034](docs/decisions/0034-alcance-y-estrategia-de-evaluacion.md)).
+Pregunta, diseño de la evaluación, límites y criterio de cierre: [docs/alcance.md](docs/alcance.md). Hipótesis y plan de análisis: [docs/hipotesis.md](docs/hipotesis.md). Decisiones: [ADR-0034](docs/decisions/0034-alcance-y-estrategia-de-evaluacion.md) y [ADR-0035](docs/decisions/0035-ablacion-de-tres-brazos-y-preregistro.md). Resultados: [docs/resultados/](docs/resultados/README.md).
+
+## Cómo citar
+
+Ver [CITATION.cff](CITATION.cff).
 
 ## Guía de pruebas
 
