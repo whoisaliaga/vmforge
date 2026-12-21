@@ -105,3 +105,5 @@ D5 (2026-12-19) — V1 cerrado (spike de red, código descartable en /tmp): 3 VM
 D4 (2026-12-19) — Decisiones del usuario (verbatim de las opciones elegidas): ADR-0025 → «Catálogo fijo y revisado (recomendado)» (tiers T0/T1; T2 local fuera de v2); ADR-0027 → «Solo copiar e instalar con rol curado (recomendado)» (modo B descartado en v2). ADR-0025 y ADR-0027 pasan a aceptadas; el resto sigue como propuesta hasta implementarse.
 
 D3 (2026-12-19) — Diseño v2 escrito como propuesta: `docs/v2-universo-y-roles.md` y ADR-0025…0031. Pendiente: decisiones de producto (recetas fijas vs LLM libre; modo B de repos).
+
+D27 (2026-12-20) — Entrega: ONOS descartado de esta entrega por decisión del usuario; repo publicado en https://github.com/whoisaliaga/vmforge (MIT, sin GitHub Actions). Historia reescrita con autor whoisaliaga <juda.aliaga@proton.me>, módulo renombrado a github.com/whoisaliaga/vmforge, documentación actualizada (README, verification.md, v2-universo, índice ADR hasta 0033, guía de pruebas, informe del asesor). Pendiente: V11 (evaluación con API real, la corre el usuario) y ONOS (git stash, sin verificar).

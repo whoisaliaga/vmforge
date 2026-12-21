@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/whoisaliaga/vmforge/internal/catalog"
 	"github.com/whoisaliaga/vmforge/internal/eval"
 	"github.com/whoisaliaga/vmforge/internal/llm"
@@ -19,7 +20,6 @@ import (
 	"github.com/whoisaliaga/vmforge/internal/spec"
 	"github.com/whoisaliaga/vmforge/internal/topology"
 	"github.com/whoisaliaga/vmforge/internal/verify"
-	"github.com/spf13/cobra"
 )
 
 var (
