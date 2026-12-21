@@ -1,6 +1,6 @@
 # ADR-0034 — Alcance cerrado y estrategia de evaluación v2
 
-**Estado:** aceptada · 2026-12-20 · decidida por el agente por delegación expresa del autor; pregunta aprobada por el autor.
+**Estado:** aceptada, **enmendada por [ADR-0035](0035-ablacion-de-tres-brazos-y-preregistro.md)** (los brazos pasan de dos a tres y las hipótesis se reordenan) · 2026-12-20 · decidida por el agente por delegación expresa del autor; pregunta aprobada por el autor.
 
 ## Contexto
 

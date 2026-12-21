@@ -50,7 +50,7 @@ vida de VMs, generación de contenido ofensivo (ADR-0008).
 | R3 | Los tests se derivan de la spec y se ejecutan en una VM real | cumplido (14 clases de check v1 y checks por rol y entre nodos) |
 | R4 | Bucle de corrección con reintentos acotados | cumplido (3 intentos totales, ADR-0018) |
 | R5 | Manifest auditable con hashes, versiones y resultados | cumplido (v1 y v2) |
-| R6 | Evaluación medible frente a una línea base | **parcial**: suite de 30 prompts y brazo de línea base implementados; sin corrida con la API real |
+| R6 | Evaluación medible frente a una línea base | **parcial**: suite de 30 prompts y brazo base implementados; el diseño ampliado (3 brazos, 40 prompts, preregistro) está definido en `docs/alcance.md` y **sin corrida con la API real** |
 | R7 | Funcionar localmente sin servicios en la nube salvo la API del modelo | cumplido |
 
 ## 3. Arquitectura
@@ -165,8 +165,9 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 
 - **Sin evaluación con el modelo real.** La suite (30 prompts) y el brazo de línea base existen y se probaron con
   planners simulados, pero **no se ha corrido con la API real**; por tanto no hay aún tasa de éxito al primer
-  intento, reintentos medios ni costo por imagen verificada `[PENDIENTE]`. La comparación honesta exige además
-  decidir cómo evaluar una línea base multi-VM (ADR-0019 deja la pregunta abierta).
+  intento, reintentos medios ni costo por imagen verificada `[PENDIENTE]`. La línea base multi-VM
+  y la ablación de tres brazos (base, base + bucle, vmforge) quedaron definidas en ADR-0034 y 0035, pero no
+  implementadas.
 - **k3s:** no existe una prueba *sin privilegios* de que un agente se unió al clúster (requeriría `kubectl`
   privilegiado); la evidencia es conectividad al puerto 6443, servicios activos y puertos de kubelet y flannel.
 - **Prometheus:** ningún check asevera que los objetivos estén `up`.
@@ -182,7 +183,7 @@ construcción ocupa ≈ 6 GB de disco. El pico de memoria más alto medido fue �
 
 1. **Rol ONOS** (SDN): diseñado y parcialmente explorado, **no incluido**; exige medir el artefacto, ampliar con
    cuidado la lista de hosts de descarga y evaluar su memoria. OpenStack completo queda fuera por tamaño.
-2. **Evaluación v2 con la API real** y línea base multi-VM; análisis de costo en USD por imagen verificada.
+2. **Evaluación v2 con la API real**, según el diseño de `docs/alcance.md` (ADR-0034 y 0035): ablación de tres brazos (base, base + bucle, vmforge) sobre 40 prompts, 3 repeticiones, hipótesis H1–H6 preregistradas y análisis de costo en USD por imagen verificada.
 3. Prueba de membresía de clúster sin privilegios; check que asevere objetivos `up` en Prometheus.
 4. Más roles curados (bases de datos con réplica, routers FRR, switches OVS) y laboratorios de seguridad aislados
    con debilidades didácticas de un catálogo cerrado (v3, ADR-0008).
