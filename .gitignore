@@ -1,6 +1,7 @@
 /vmforge
 *.qcow2
 *.img
+/*.manifest.json
 .cache/
 
 # Secrets: never commit local environment files

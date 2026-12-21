@@ -129,13 +129,13 @@ indicación.
 
 | Escenario | VMs | Checks vivos + as-built | Tiempo de build | Observaciones |
 |---|---|---|---|---|
-| VM mínima | 1 | `[PENDIENTE: recuento no registrado]` | ≈ 55 s | línea base de la v1 (tiempo de 4 corridas: 52–57 s) |
-| Nginx con paquetes (durabilidad) | 1 | 16 + 16 | `[PENDIENTE: tiempo no registrado]` | prueba de regresión del defecto #3 |
+| VM mínima | 1 | no registrado | ≈ 55 s | línea base de la v1 (tiempo de 4 corridas: 52–57 s) |
+| Nginx con paquetes (durabilidad) | 1 | 16 + 16 | no registrado | prueba de regresión del defecto #3 |
 | **Ejemplo original**: Nginx, Docker, solo 22 y 443 | 1 | 23 + 23 | ≈ 67 s | puerto 80 cerrado |
 | Monitoreo: 2 exporters + Prometheus | 3 | 59 + 59 | ≈ 104 s | verify offline 59/59 en 42 s; ≈ 2,5 GB de RAM |
-| Multi-rol con plantillas y secretos | 3 | 60 + 60 | `[PENDIENTE: tiempo no registrado]` | verify offline 60 en 37 s (la topología de 3 VMs de referencia tardó ≈ 155 s) |
+| Multi-rol con plantillas y secretos | 3 | 60 + 60 | no registrado | verify offline 60 en 37 s (la topología de 3 VMs de referencia tardó ≈ 155 s) |
 | Kubernetes ligero (1 servidor + 2 agentes) | 3 | 63 + 63 | 128–137 s | 10 construcciones verificadas tras las correcciones (4/4 por la CLI del parent y 6/6 del worker, ADR-0033); ≈ 4 GB de RAM |
-| Red L2 entre 3 VMs | 3 | 6 pares de ping | `[PENDIENTE: tiempo no registrado]` | 0 % de pérdida (RTT en ADR-0028) |
+| Red L2 entre 3 VMs | 3 | 6 pares de ping | no registrado | 0 % de pérdida (RTT en ADR-0028) |
 
 *Tabla 2. Escenarios verificados con VMs reales.*
 

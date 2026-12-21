@@ -1,8 +1,12 @@
 # vmforge
 
+![license](https://img.shields.io/badge/license-MIT-blue) ![go](https://img.shields.io/badge/go-1.27-00ADD8) ![platform](https://img.shields.io/badge/platform-QEMU%2FKVM-orange) ![status](https://img.shields.io/badge/evaluation-in%20progress-yellow)
+
 **De una descripción en lenguaje natural a una imagen Linux verificada en una VM real.**
 
 El LLM rellena una **VMSpec tipada**; vmforge aplica políticas, construye la imagen con QEMU/KVM, comprueba el resultado por SSH y entrega un **manifest auditable**. El modelo no ejecuta comandos en el host ni puede introducir scripts libres en la especificación.
+
+> **In English.** vmforge turns a natural-language request into Linux VM images (or multi-VM topologies) built with QEMU/KVM and **verified in real VMs**, with an auditable manifest. The LLM never executes anything: it only picks and parameterizes roles from a curated catalog, and a fixed fail-closed interpreter does the work. It is both a working tool (Go, 14 packages, 300+ tests, real-VM smoke tests) and a research project asking whether that restriction beats free-form scripts under the same verification harness; the experimental design (3-arm ablation, preregistered hypotheses) is defined, the evaluation is **not yet run**. Docs are in Spanish.
 
 Este repositorio es **a la vez un sistema de software y un proyecto de investigación**: el código implementa el método y la documentación define cómo se evalúa si el método es mejor que la alternativa.
 
@@ -43,6 +47,26 @@ Definiciones, criterios de refutación y plan de análisis: [docs/hipotesis.md](
 
 Lo que hoy está demostrado es que el método **funciona** (imágenes y topologías verificadas, defectos reales encontrados y corregidos), no que sea **mejor** que la alternativa; esa es la pregunta que la evaluación debe responder.
 
+## Ejemplo de ejecución real
+
+Salidas copiadas de una terminal (modelo `deepseek-v4.1-flash-1214-economy`, KVM, 2026-12-20):
+
+```text
+$ ./vmforge spec "Servidor Ubuntu con Nginx y un usuario deploy, firewall que permita solo 22 y 80"
+tokens: 2078 in, 484 out, 0 cache; cost: $0.000482
+{ "name": "web-nginx-deploy", "base": "ubuntu-24.04", ... "firewall": {"default": "deny", "allow": [22/tcp, 80/tcp]} }
+
+$ ./vmforge build "Servidor Ubuntu con Nginx y un usuario deploy, firewall que permita solo 22 y 80"
+image: web-deploy.qcow2
+manifest: web-deploy.qcow2.manifest.json
+verified: true
+tokens: 2078 in, 456 out, 2048 cache; cost: $0.000227
+checks: 16 passed, 0 failed
+as-built: 16 passed, 0 failed
+```
+
+`verified: true` significa que pasaron los checks en la VM viva **y** en la imagen tal como se entrega. El primer intento de este mismo comando falló (`user.deploy.sudo`) y reveló un defecto real del sistema, corregido en el [ADR-0036](docs/decisions/0036-sudo-implica-grupo-sudo.md).
+
 ## Mapa del repositorio
 
 | Ruta | Contenido |
@@ -53,7 +77,7 @@ Lo que hoy está demostrado es que el método **funciona** (imágenes y topolog�
 | `docs/` | Documentación; empezá por [docs/README.md](docs/README.md) |
 | `docs/decisions/` | 35 decisiones de arquitectura y de investigación (ADR) |
 | `docs/resultados/` | Datos crudos y tablas de la evaluación (aún sin datos) |
-| `odd/` | Bitácora de desarrollo (tareas y decisiones) |
+| `odd/` | Bitácora de desarrollo (tareas y decisiones); ver [odd/README.md](odd/README.md) |
 | `CITATION.cff` | Cómo citar este trabajo |
 
 ## El sistema
